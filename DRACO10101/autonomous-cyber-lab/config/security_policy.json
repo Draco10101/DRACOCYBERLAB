@@ -1,0 +1,45 @@
+{
+  "policy_version": "1.0",
+  "operating_modes": [
+    "OFFLINE",
+    "RESEARCH",
+    "DEFENCE",
+    "LAB"
+  ],
+  "require_documented_authorization": true,
+  "require_human_approval_for_changes": true,
+  "allow_autonomous_execution": false,
+  "allow_external_unscoped_targets": false,
+  "approved_scopes": [
+    {
+      "id": "scope-tecra-lab",
+      "target": "tecra-a9-lab",
+      "cidr_or_host": "127.0.0.1/32",
+      "authorization_ref": "AUTH-DRACO-2026-001",
+      "allowed_modes": ["OFFLINE", "DEFENCE", "LAB"],
+      "expires_at": "2027-12-31",
+      "active": true,
+      "notes": "Local owner-managed Windows 8.1 workstation for offline log and config review."
+    },
+    {
+      "id": "scope-termux-host",
+      "target": "android-termux-host",
+      "cidr_or_host": "localhost",
+      "authorization_ref": "AUTH-DRACO-2026-002",
+      "allowed_modes": ["OFFLINE", "DEFENCE", "RESEARCH"],
+      "expires_at": "2027-12-31",
+      "active": true,
+      "notes": "Owner-managed Android Termux environment."
+    },
+    {
+      "id": "scope-isolated-lab",
+      "target": "isolated-nginx-lab",
+      "cidr_or_host": "192.168.56.10/32",
+      "authorization_ref": "AUTH-DRACO-2026-003",
+      "allowed_modes": ["OFFLINE", "LAB"],
+      "expires_at": "2027-12-31",
+      "active": true,
+      "notes": "Deliberately isolated host-only training target."
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "app_name": "DRACO10101 Autonomous Cyber Lab",
+  "version": "1.0.0",
+  "bind_host": "127.0.0.1",
+  "bind_port": 8000,
+  "default_mode": "OFFLINE",
+  "database_path": "database/draco.db",
+  "reports_dir": "reports",
+  "evidence_dir": "evidence",
+  "max_upload_bytes": 524288,
+  "max_log_lines": 10000,
+  "allowed_origins": [
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000"
+  ],
+  "security_headers": {
+    "enabled": true,
+    "csp_connect_origins": [],
+    "enable_hsts": true,
+    "frame_ancestors": "'none'",
+    "referrer_policy": "strict-origin-when-cross-origin",
+    "permissions_policy": "camera=(), microphone=(), geolocation=()"
+  },
+  "draco_guard": {
+    "enabled": true,
+    "window_seconds": 60,
+    "max_req_per_window": 45,
+    "max_unique_paths": 15,
+    "max_tracked_clients": 2048,
+    "trust_proxy": false
+  },
+  "ai_integration": {
+    "enabled": false,
+    "provider": "llama.cpp",
+    "base_url": "http://127.0.0.1:8080",
+    "model": "local-gguf",
+    "timeout_seconds": 25,
+    "max_tokens": 512,
+    "note": "100% free local llama.cpp integration (no API key). Core v1.0 runs deterministically when disabled or offline; start llama-server on 127.0.0.1:8080 and set enabled=true or pass --local-llm to draft remediation summaries."
+  }
+}

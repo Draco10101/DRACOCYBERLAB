@@ -1,0 +1,8 @@
+{
+  "name": "DRACO10101 · Draco10101 Cyber Lab",
+  "description": "Offline-first technical dashboard, reversible Windows & Termux utilities, and project documentation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

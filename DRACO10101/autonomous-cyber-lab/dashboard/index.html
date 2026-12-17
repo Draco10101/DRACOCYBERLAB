@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DRACO10101 · Autonomous Cyber Lab (Core v1.0)</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <h1>DRACO10101 · Core v1.0</h1>
+        <p class="muted">Offline-first defensive assessment coordinator · Strict CSP enabled</p>
+      </div>
+      <div id="healthStatus" class="mono muted">Checking audit chain...</div>
+    </header>
+
+    <section class="panel">
+      <h2>Run Authorised Assessment</h2>
+      <form id="runForm" class="stack">
+        <div class="row">
+          <label class="field">
+            <span>Approved Target</span>
+            <input id="targetInput" type="text" value="tecra-a9-lab" required />
+          </label>
+          <label class="field">
+            <span>Operating Mode</span>
+            <select id="modeSelect">
+              <option value="OFFLINE">OFFLINE</option>
+              <option value="RESEARCH">RESEARCH</option>
+              <option value="DEFENCE">DEFENCE</option>
+              <option value="LAB">LAB</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>API Token (optional, memory only)</span>
+            <input id="tokenInput" type="password" autocomplete="off" placeholder="Required if DRACO_API_TOKEN is set" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Supplied Log Snippet (optional)</span>
+          <textarea id="logInput" rows="4" placeholder="Paste defensive log lines to analyse..."></textarea>
+        </label>
+        <label class="field">
+          <span>Supplied Configuration Snippet (optional)</span>
+          <textarea id="configInput" rows="4" placeholder="Paste sshd_config, nginx.conf, or WebSettings snippet..."></textarea>
+        </label>
+        <button type="submit" class="btn">Run Assessment</button>
+      </form>
+      <p id="runMessage" class="muted" role="status"></p>
+    </section>
+
+    <section class="panel">
+      <h2>Recent Assessments</h2>
+      <div id="assessmentsList" class="stack"></div>
+    </section>
+  </main>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
