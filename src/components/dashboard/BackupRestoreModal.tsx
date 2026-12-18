@@ -8,6 +8,11 @@ import {
 } from 'lucide-react';
 import { LocalNote, SoftwareProject, TechnicalSkill } from '../../types/dashboard';
 import { downloadTextFile, todayIsoDate } from '../../utils/browserHelpers';
+import {
+  applyDefenceBackupSnapshot,
+  DefenceBackupSnapshot,
+  readDefenceBackupSnapshot,
+} from '../../utils/localBridge';
 import { generateStandaloneVanillaHtml } from '../../utils/standaloneHtmlExport';
 
 interface BackupRestoreModalProps {
@@ -21,6 +26,7 @@ interface BackupRestoreModalProps {
     skills: TechnicalSkill[];
     notes: LocalNote[];
   }) => void;
+  onDefenceRestored?: () => void;
   onResetDefaults: () => void;
 }
 
@@ -31,6 +37,7 @@ export function BackupRestoreModal({
   skills,
   notes,
   onImportSnapshot,
+  onDefenceRestored,
   onResetDefaults,
 }: BackupRestoreModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -40,6 +47,7 @@ export function BackupRestoreModal({
     projects: SoftwareProject[];
     skills: TechnicalSkill[];
     notes: LocalNote[];
+    defence?: DefenceBackupSnapshot;
   } | null>(null);
 
   useEffect(() => {
@@ -53,13 +61,25 @@ export function BackupRestoreModal({
 
   if (!isOpen) return null;
 
+  const defenceSnapshot = readDefenceBackupSnapshot();
+
   const downloadJsonBackup = () => {
     downloadTextFile(
       `draco10101-workspace-backup-${todayIsoDate()}.json`,
-      JSON.stringify({ exportedAt: new Date().toISOString(), projects, skills, notes }, null, 2),
+      JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          projects,
+          skills,
+          notes,
+          defence: defenceSnapshot,
+        },
+        null,
+        2
+      ),
       'application/json;charset=utf-8'
     );
-    setNotice('Exported complete JSON workspace backup.');
+    setNotice('Exported complete JSON backup including Cyber Defence runs, scopes, and audit logs.');
   };
 
   const downloadStandaloneHtml = () => {
@@ -88,14 +108,23 @@ export function BackupRestoreModal({
           setNotice('Invalid workspace JSON: missing projects, skills, or notes arrays.');
           return;
         }
-        setPreviousSnapshot({ projects, skills, notes });
+        const prevDefence = readDefenceBackupSnapshot();
+        setPreviousSnapshot({ projects, skills, notes, defence: prevDefence });
         onImportSnapshot({
           projects: parsed.projects,
           skills: parsed.skills,
           notes: parsed.notes,
         });
+        let defenceMsg = '';
+        if (parsed.defence && typeof parsed.defence === 'object') {
+          if (applyDefenceBackupSnapshot(parsed.defence as DefenceBackupSnapshot)) {
+            onDefenceRestored?.();
+            const runCount = Array.isArray(parsed.defence.runs) ? parsed.defence.runs.length : 0;
+            defenceMsg = `, plus Cyber Defence data (${runCount} runs)`;
+          }
+        }
         setNotice(
-          `Imported ${parsed.projects.length} projects, ${parsed.skills.length} skills, and ${parsed.notes.length} notes.`
+          `Imported ${parsed.projects.length} projects, ${parsed.skills.length} skills, and ${parsed.notes.length} notes${defenceMsg}.`
         );
       } catch {
         setNotice('Could not parse JSON file. Please verify the backup file.');
@@ -107,7 +136,15 @@ export function BackupRestoreModal({
 
   const handleUndoImport = () => {
     if (!previousSnapshot) return;
-    onImportSnapshot(previousSnapshot);
+    onImportSnapshot({
+      projects: previousSnapshot.projects,
+      skills: previousSnapshot.skills,
+      notes: previousSnapshot.notes,
+    });
+    if (previousSnapshot.defence) {
+      applyDefenceBackupSnapshot(previousSnapshot.defence);
+      onDefenceRestored?.();
+    }
     setPreviousSnapshot(null);
     setNotice('Reverted back to your previous workspace state.');
   };
@@ -213,7 +250,7 @@ export function BackupRestoreModal({
 
         <div className="border-t border-[#233029] pt-4 flex items-center justify-between text-xs text-[#9FB0A6]">
           <span className="tabular-nums">
-            {projects.length} projects · {skills.length} skills · {notes.length} notes
+            {defenceSnapshot.runs?.length ?? 0} runs · {projects.length} projects · {skills.length} skills · {notes.length} notes
           </span>
 
           {!confirmReset ? (

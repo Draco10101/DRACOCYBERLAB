@@ -226,6 +226,74 @@ class SecurityCoordinator:
                 "detail": f"Could not reach local llama-server at {self.llm_client.base_url} ({exc.__class__.__name__}). Deterministic findings remain available.",
             }
 
+    def chat_with_local_llm(
+        self,
+        messages: list[dict[str, str]],
+        log_context: str = "",
+        assessment_id: str = "",
+        force_enable: bool = False,
+    ) -> dict[str, Any]:
+        record: dict[str, Any] | None = None
+        clean_id = str(assessment_id or "").strip()
+        if clean_id:
+            record = self.kb.get_assessment(clean_id)
+            if not record:
+                return {"ok": False, "status_code": 404, "detail": "Assessment not found.", "reply": ""}
+        if not self.llm_client.enabled and not force_enable:
+            return {
+                "ok": False,
+                "status_code": 503,
+                "detail": "Local llama.cpp is disabled in config/settings.json. Set ai_integration.enabled=true to enable chat through the local backend.",
+                "reply": "",
+            }
+        try:
+            reply = self.llm_client.chat_triage(messages, log_context=log_context, assessment=record)
+            self.kb.append_audit(
+                actor="Local LLM (llama.cpp)",
+                action="LOCAL_LLM_CHAT",
+                outcome="OK",
+                target=record["target"] if record else "log-triage",
+                details={
+                    "assessment_id": clean_id,
+                    "message_count": min(len(messages), 12),
+                    "has_log_context": bool(str(log_context or "").strip()),
+                    "model": self.llm_client.model,
+                },
+            )
+            return {
+                "ok": True,
+                "status_code": 200,
+                "provider": "llama.cpp",
+                "model": self.llm_client.model,
+                "reply": reply,
+                "detail": "Generated locally via llama-server on loopback.",
+            }
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "status_code": 400,
+                "provider": "llama.cpp",
+                "model": self.llm_client.model,
+                "reply": "",
+                "detail": str(exc),
+            }
+        except Exception as exc:
+            self.kb.append_audit(
+                actor="Local LLM (llama.cpp)",
+                action="LOCAL_LLM_CHAT",
+                outcome="OFFLINE",
+                target=record["target"] if record else "log-triage",
+                details={"assessment_id": clean_id, "error": exc.__class__.__name__},
+            )
+            return {
+                "ok": False,
+                "status_code": 503,
+                "provider": "llama.cpp",
+                "model": self.llm_client.model,
+                "reply": "",
+                "detail": f"Could not reach local llama-server at {self.llm_client.base_url} ({exc.__class__.__name__}).",
+            }
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="DRACO10101 Core v1.0 offline CLI runner")

@@ -553,7 +553,7 @@ export function buildRecommendations(
   return out;
 }
 
-async function digestHex(input: string): Promise<{ algorithm: 'SHA-256' | 'FNV-1a-fallback'; hex: string }> {
+export async function digestHex(input: string): Promise<{ algorithm: 'SHA-256' | 'FNV-1a-fallback'; hex: string }> {
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     const bytes = new TextEncoder().encode(input);
     const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -578,7 +578,7 @@ async function sha256Hex(input: string): Promise<string> {
   return (await digestHex(input)).hex;
 }
 
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
   }

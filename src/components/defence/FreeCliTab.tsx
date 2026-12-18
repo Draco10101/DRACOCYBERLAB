@@ -1,5 +1,5 @@
-import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Gamepad2, Terminal } from 'lucide-react';
+import { FormEvent, KeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { Check, Copy, Download, Gamepad2, MessageSquare, Terminal } from 'lucide-react';
 import {
   ApprovalStatus,
   AssessmentRun,
@@ -13,8 +13,6 @@ import {
 import {
   copyTextToClipboard,
   downloadTextFile,
-  readLocalJson,
-  writeLocalJson,
 } from '../../utils/browserHelpers';
 import {
   generateAssessmentEvidenceJson,
@@ -22,8 +20,15 @@ import {
   simulateDracoGuardCheck,
   verifyAuditChain,
 } from '../../utils/defenceEngine';
-import dracoCliPyRaw from '../../../DRACO10101/autonomous-cyber-lab/draco_cli.py?raw';
-import dracoCliCmdRaw from '../../../DRACO10101/autonomous-cyber-lab/draco-cli.cmd?raw';
+import {
+  buildTriageExportFilename,
+  buildTriageSessionJson,
+  buildTriageSessionText,
+  checkLocalLlama as probeLocalLlama,
+  DEFAULT_LLAMA_URL,
+  parseLoopbackUrl,
+  redactSensitiveText,
+} from '../../utils/localBridge';
 
 interface FreeCliTabProps {
   mode: DefenceMode;
@@ -34,6 +39,10 @@ interface FreeCliTabProps {
   findings: SecurityFinding[];
   recommendations: DefensiveRecommendation[];
   auditEntries: AuditEntry[];
+  llamaUrl: string;
+  onLlamaUrlChange: (url: string) => void;
+  llamaModel: string;
+  onLlamaModelChange: (model: string) => void;
   onRunAssessmentForTarget: (target: string) => Promise<string>;
   onDecideRecommendation: (
     recId: string,
@@ -41,7 +50,11 @@ interface FreeCliTabProps {
     reviewer: string,
     note: string
   ) => void;
+  onCheckBackend?: () => Promise<string>;
+  onPullBackend?: () => Promise<string>;
+  onOpenTriageChat?: () => void;
   onLaunchGame?: () => void;
+  backendPanel?: ReactNode;
 }
 
 interface ConsoleLine {
@@ -50,47 +63,10 @@ interface ConsoleLine {
   text: string;
 }
 
-const LLAMA_URL_KEY = 'draco_llama_url_v1';
-const LLAMA_MODEL_KEY = 'draco_llama_model_v1';
 
-function parseLoopbackUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) {
-    return { ok: false, error: 'Enter a local llama-server URL such as http://127.0.0.1:8080.' };
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return { ok: false, error: 'Invalid URL format. Example: http://127.0.0.1:8080' };
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { ok: false, error: 'Only http:// and https:// local URLs are allowed.' };
-  }
-  if (parsed.username || parsed.password) {
-    return { ok: false, error: 'Credentials inside the URL are not permitted.' };
-  }
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback =
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host === '[::1]' ||
-    host === '::1';
-  if (!isLoopback) {
-    return {
-      ok: false,
-      error: 'Only loopback addresses (localhost, 127.0.0.1, ::1) are allowed to keep data local.',
-    };
-  }
-  if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
-    return { ok: false, error: 'Use only the server origin without a path or query string.' };
-  }
-  return { ok: true, url: parsed.origin };
-}
 
 const QUICK_COMMANDS = [
   'help',
-  'free-stack',
   'status',
   'scopes',
   'run isolated-nginx-lab',
@@ -98,7 +74,9 @@ const QUICK_COMMANDS = [
   'guard-test /.env',
   'audit',
   'export-json',
+  'backend-check',
   'llm-check',
+  'triage',
 ];
 
 const FREE_MODELS = [
@@ -146,20 +124,22 @@ export function FreeCliTab({
   findings,
   recommendations,
   auditEntries,
+  llamaUrl,
+  onLlamaUrlChange,
+  llamaModel,
+  onLlamaModelChange,
   onRunAssessmentForTarget,
   onDecideRecommendation,
+  onCheckBackend,
+  onPullBackend,
+  onOpenTriageChat,
   onLaunchGame,
+  backendPanel,
 }: FreeCliTabProps) {
   const [lines, setLines] = useState<ConsoleLine[]>(INITIAL_LINES);
   const [input, setInput] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
-  const [llamaUrl, setLlamaUrl] = useState(() =>
-    readLocalJson(LLAMA_URL_KEY, 'http://127.0.0.1:8080')
-  );
-  const [llamaModel, setLlamaModel] = useState(() =>
-    readLocalJson(LLAMA_MODEL_KEY, 'local-gguf')
-  );
   const [llamaState, setLlamaState] = useState<{
     tone: 'idle' | 'ok' | 'warn';
     text: string;
@@ -168,6 +148,13 @@ export function FreeCliTab({
     text: 'Not checked yet. Start llama-server locally on 127.0.0.1:8080, or stay on the built-in offline engine.',
   });
   const [briefText, setBriefText] = useState('');
+  const [briefMeta, setBriefMeta] = useState<{
+    source: 'llama-direct' | 'offline-rules';
+    model: string;
+    timestamp: string;
+    runId: string;
+  } | null>(null);
+  const [exportingBrief, setExportingBrief] = useState<'json' | 'txt' | null>(null);
   const [checkingLlm, setCheckingLlm] = useState(false);
   const [draftingBrief, setDraftingBrief] = useState(false);
   const [platformTab, setPlatformTab] = useState<'windows' | 'termux'>('windows');
@@ -176,12 +163,20 @@ export function FreeCliTab({
   const nextIdRef = useRef(10);
   const logContainerRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => writeLocalJson(LLAMA_URL_KEY, llamaUrl), [llamaUrl]);
-  useEffect(() => writeLocalJson(LLAMA_MODEL_KEY, llamaModel), [llamaModel]);
   useEffect(() => {
     const el = logContainerRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [lines]);
+
+  const handleDownloadCliPy = async () => {
+    const mod = await import('../../../DRACO10101/autonomous-cyber-lab/draco_cli.py?raw');
+    downloadTextFile('draco_cli.py', mod.default, 'text/x-python;charset=utf-8');
+  };
+
+  const handleDownloadCliCmd = async () => {
+    const mod = await import('../../../DRACO10101/autonomous-cyber-lab/draco-cli.cmd?raw');
+    downloadTextFile('draco-cli.cmd', mod.default, 'text/plain;charset=utf-8');
+  };
 
   const pushLines = (entries: Array<{ tone: ConsoleLine['tone']; text: string }>) => {
     setLines((prev) => {
@@ -202,43 +197,12 @@ export function FreeCliTab({
   };
 
   const checkLocalLlama = async (): Promise<{ ok: boolean; message: string }> => {
-    const validated = parseLoopbackUrl(llamaUrl);
-    if (!validated.ok) {
-      setLlamaState({ tone: 'warn', text: validated.error });
-      return { ok: false, message: validated.error };
-    }
     setCheckingLlm(true);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
     try {
-      const res = await fetch(`${validated.url}/health`, {
-        method: 'GET',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        const msg = `llama-server responded with HTTP ${res.status} at ${validated.url}.`;
-        setLlamaState({ tone: 'warn', text: msg });
-        return { ok: false, message: msg };
-      }
-      let statusLabel = 'ok';
-      try {
-        const data = (await res.json()) as { status?: string };
-        if (data?.status) statusLabel = String(data.status);
-      } catch {
-        // Plain 200 response
-      }
-      const msg = `Connected to local llama.cpp (${validated.url}) — status: ${statusLabel}. No API key used.`;
-      setLlamaState({ tone: 'ok', text: msg });
-      return { ok: true, message: msg };
-    } catch {
-      const msg =
-        `Offline or blocked by browser CORS at ${validated.url}. Run llama-server locally (or use draco_cli.py directly in Command Prompt / Termux where CORS does not apply).`;
-      setLlamaState({ tone: 'warn', text: msg });
-      return { ok: false, message: msg };
+      const res = await probeLocalLlama(llamaUrl);
+      setLlamaState({ tone: res.ok ? 'ok' : 'warn', text: res.message });
+      return res;
     } finally {
-      clearTimeout(timer);
       setCheckingLlm(false);
     }
   };
@@ -249,13 +213,14 @@ export function FreeCliTab({
       setBriefText('Run a defensive assessment first so there are redacted findings to summarize.');
       return;
     }
-    const validated = parseLoopbackUrl(llamaUrl);
+    const validated = parseLoopbackUrl(llamaUrl, DEFAULT_LLAMA_URL);
     if (!validated.ok) {
       setBriefText(validated.error);
       return;
     }
     setDraftingBrief(true);
     setBriefText('');
+    setBriefMeta(null);
     const scopedFindings = findings
       .filter((f) => f.assessmentId === latest.id)
       .slice(0, 15)
@@ -263,8 +228,8 @@ export function FreeCliTab({
         severity: f.severity,
         agent: f.agent,
         category: f.category,
-        title: f.title,
-        remediation: f.remediation,
+        title: redactSensitiveText(f.title, 200).text,
+        remediation: redactSensitiveText(f.remediation, 280).text,
       }));
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25000);
@@ -308,7 +273,15 @@ export function FreeCliTab({
       if (!content) {
         throw new Error('Empty response');
       }
+      const now = new Date();
+      const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       setBriefText(content);
+      setBriefMeta({
+        source: 'llama-direct',
+        model: llamaModel.trim() || 'local-gguf',
+        timestamp: ts,
+        runId: latest.id,
+      });
       setLlamaState({
         tone: 'ok',
         text: `Drafted locally via ${validated.url} (${llamaModel.trim() || 'local-gguf'}).`,
@@ -324,10 +297,64 @@ export function FreeCliTab({
           : 'Priority actions (pending explicit human approval):',
         ...top.map((f, idx) => `${idx + 1}. [${f.severity}] ${f.title} — ${f.remediation}`),
       ].join('\n');
+      const now = new Date();
+      const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       setBriefText(fallback);
+      setBriefMeta({
+        source: 'offline-rules',
+        model: 'Core v1.0 rules',
+        timestamp: ts,
+        runId: latest.id,
+      });
     } finally {
       clearTimeout(timer);
       setDraftingBrief(false);
+    }
+  };
+
+  const handleExportBrief = async (format: 'json' | 'txt') => {
+    if (!briefText || exportingBrief) return;
+    setExportingBrief(format);
+    try {
+      const run =
+        (briefMeta && runs.find((r) => r.id === briefMeta.runId)) || runs[0] || null;
+      const runFindings = run ? findings.filter((f) => f.assessmentId === run.id) : [];
+      const params = {
+        exportKind: 'remediation_brief' as const,
+        route: 'direct' as const,
+        endpointUrl: llamaUrl,
+        modelLabel: briefMeta?.model || llamaModel || 'local-gguf',
+        messages: [
+          {
+            id: 1,
+            role: 'assistant' as const,
+            content: briefText,
+            source: briefMeta?.source ?? 'offline-rules',
+            model: briefMeta?.model || llamaModel || 'local-gguf',
+            timestamp: briefMeta?.timestamp || 'local',
+          },
+        ],
+        logContext: '',
+        attachAssessment: Boolean(run),
+        latestRun: run,
+        latestFindings: runFindings,
+      };
+      const filename = buildTriageExportFilename('triage-brief', format, run?.target);
+      if (format === 'json') {
+        const result = await buildTriageSessionJson(params);
+        downloadTextFile(filename, result.content, 'application/json;charset=utf-8');
+      } else {
+        const result = buildTriageSessionText(params);
+        downloadTextFile(filename, result.content, 'text/plain;charset=utf-8');
+      }
+      setLlamaState({ tone: 'ok', text: `Exported brief to ${filename}.` });
+    } catch (err) {
+      setLlamaState({
+        tone: 'warn',
+        text: err instanceof Error ? err.message : 'Unable to export remediation brief.',
+      });
+    } finally {
+      setExportingBrief(null);
     }
   };
 
@@ -366,7 +393,10 @@ export function FreeCliTab({
             '  guard-test <path> [ua]  Test a path and User-Agent against Draco Guard',
             '  audit                   Verify the SHA-256 hash-chained audit trail',
             '  export-json [asm-id]    Download formatted JSON evidence with SHA-256 digest',
+            '  backend-check           Check the optional local Python FastAPI server',
+            '  backend-pull            Pull scopes, assets, and runs from local Python server',
             '  llm-check               Check local llama.cpp server health on loopback',
+            '  triage                  Open interactive local llama.cpp log-triage chat',
             '  game                    Launch Bastion Gate (2D defence game)',
             '  clear                   Clear console output',
           ].join('\n'),
@@ -577,9 +607,27 @@ export function FreeCliTab({
       return;
     }
 
+    if (cmd === 'backend-check' && onCheckBackend) {
+      const msg = await onCheckBackend();
+      pushLines([{ tone: msg.startsWith('Connected') ? 'ok' : 'warn', text: msg }]);
+      return;
+    }
+
+    if (cmd === 'backend-pull' && onPullBackend) {
+      const msg = await onPullBackend();
+      pushLines([{ tone: msg.startsWith('Pulled') ? 'ok' : 'warn', text: msg }]);
+      return;
+    }
+
     if (cmd === 'llm-check') {
       const res = await checkLocalLlama();
       pushLines([{ tone: res.ok ? 'ok' : 'warn', text: res.message }]);
+      return;
+    }
+
+    if (cmd === 'triage' && onOpenTriageChat) {
+      pushLines([{ tone: 'ok', text: 'Opening interactive log triage chat...' }]);
+      onOpenTriageChat();
       return;
     }
 
@@ -663,9 +711,7 @@ export function FreeCliTab({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() =>
-                downloadTextFile('draco_cli.py', dracoCliPyRaw, 'text/x-python;charset=utf-8')
-              }
+              onClick={() => void handleDownloadCliPy()}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -673,14 +719,22 @@ export function FreeCliTab({
             </button>
             <button
               type="button"
-              onClick={() =>
-                downloadTextFile('draco-cli.cmd', dracoCliCmdRaw, 'text/plain;charset=utf-8')
-              }
+              onClick={() => void handleDownloadCliCmd()}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#EEF4F0] bg-[#0B0F0D] border border-[#233029] hover:border-emerald-500/40 rounded-lg whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-              <span>Download Windows Launcher</span>
+              <span>Windows Launcher</span>
             </button>
+            {onOpenTriageChat && (
+              <button
+                type="button"
+                onClick={onOpenTriageChat}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#EEF4F0] bg-[#18201B] border border-[#233029] hover:border-emerald-500/40 rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                <span>Triage Chat</span>
+              </button>
+            )}
             {onLaunchGame && (
               <button
                 type="button"
@@ -688,7 +742,7 @@ export function FreeCliTab({
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#EEF4F0] bg-[#18201B] border border-[#233029] hover:border-emerald-500/40 rounded-lg whitespace-nowrap cursor-pointer"
               >
                 <Gamepad2 className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                <span>Play Bastion Gate</span>
+                <span>Bastion Gate</span>
               </button>
             )}
           </div>
@@ -762,7 +816,9 @@ export function FreeCliTab({
         </form>
       </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      {backendPanel}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         <section className="lg:col-span-6 bg-[#121815] border border-[#233029] rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
           <div className="space-y-4">
             <div className="pb-3 border-b border-[#233029]">
@@ -780,7 +836,7 @@ export function FreeCliTab({
                 <input
                   type="text"
                   value={llamaUrl}
-                  onChange={(e) => setLlamaUrl(e.target.value)}
+                  onChange={(e) => onLlamaUrlChange(e.target.value)}
                   placeholder="http://127.0.0.1:8080"
                   className="w-full px-3 py-2 font-mono text-xs bg-[#0B0F0D] border border-[#233029] rounded-lg text-[#EEF4F0] focus:outline-none focus:border-emerald-500"
                 />
@@ -790,7 +846,7 @@ export function FreeCliTab({
                 <input
                   type="text"
                   value={llamaModel}
-                  onChange={(e) => setLlamaModel(e.target.value)}
+                  onChange={(e) => onLlamaModelChange(e.target.value)}
                   placeholder="local-gguf"
                   className="w-full px-3 py-2 font-mono text-xs bg-[#0B0F0D] border border-[#233029] rounded-lg text-[#EEF4F0] focus:outline-none focus:border-emerald-500"
                 />
@@ -830,9 +886,38 @@ export function FreeCliTab({
             </p>
 
             {briefText && (
-              <pre className="p-3 bg-[#0B0F0D] border border-[#233029] rounded-lg font-mono text-xs text-[#D1DCD5] whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">
-                {briefText}
-              </pre>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9FB0A6]">
+                  <span className="font-mono">
+                    {briefMeta?.source === 'llama-direct'
+                      ? `llama.cpp · ${briefMeta.model}`
+                      : 'Offline rules (Core v1.0)'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={exportingBrief !== null}
+                      onClick={() => void handleExportBrief('json')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#EEF4F0] bg-[#0B0F0D] border border-[#233029] hover:border-emerald-500/40 disabled:opacity-50 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                      <span>{exportingBrief === 'json' ? 'Exporting...' : 'Export JSON'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingBrief !== null}
+                      onClick={() => void handleExportBrief('txt')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#EEF4F0] bg-[#0B0F0D] border border-[#233029] hover:border-emerald-500/40 disabled:opacity-50 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                      <span>{exportingBrief === 'txt' ? 'Exporting...' : 'Export TXT'}</span>
+                    </button>
+                  </div>
+                </div>
+                <pre className="p-3 bg-[#0B0F0D] border border-[#233029] rounded-lg font-mono text-xs text-[#D1DCD5] whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">
+                  {briefText}
+                </pre>
+              </div>
             )}
           </div>
 

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
   Briefcase,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Download,
   FileText,
@@ -19,32 +21,63 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { ContactModal } from './components/ContactModal';
 import {
   OfflineBannerAndUpdater,
   PWAInstallButton,
 } from './components/PWAControls';
-import { PortfolioPortalView } from './components/PortfolioPortalView';
 import { ResilientImage } from './components/ResilientImage';
-import { BackupRestoreModal } from './components/dashboard/BackupRestoreModal';
 import { HeaderGlobalSearch } from './components/dashboard/HeaderGlobalSearch';
-import { NotesView } from './components/dashboard/NotesView';
-import {
-  DashboardSection,
-  OverviewView,
-} from './components/dashboard/OverviewView';
-import { ProjectsView } from './components/dashboard/ProjectsView';
-import { SkillsView } from './components/dashboard/SkillsView';
+import type { DashboardSection } from './components/dashboard/OverviewView';
 import { DefenceFrameworkView } from './components/defence/DefenceFrameworkView';
-import { BastionGateGame } from './game/BastionGateGame';
-import { ChangeLogTool } from './components/tools/ChangeLogTool';
-import { CodexSandboxTool } from './components/tools/CodexSandboxTool';
-import { CommandBuilderTool } from './components/tools/CommandBuilderTool';
-import { EvidenceLogTool } from './components/tools/EvidenceLogTool';
-import { GuidesCatalogTool } from './components/tools/GuidesCatalogTool';
-import { SubnetCalcTool } from './components/tools/SubnetCalcTool';
-import { TriageChecklistTool } from './components/tools/TriageChecklistTool';
-import { WindowsProfilesTool } from './components/tools/WindowsProfilesTool';
+
+const ContactModal = lazy(() =>
+  import('./components/ContactModal').then((m) => ({ default: m.ContactModal }))
+);
+const PortfolioPortalView = lazy(() =>
+  import('./components/PortfolioPortalView').then((m) => ({ default: m.PortfolioPortalView }))
+);
+const BackupRestoreModal = lazy(() =>
+  import('./components/dashboard/BackupRestoreModal').then((m) => ({ default: m.BackupRestoreModal }))
+);
+const NotesView = lazy(() =>
+  import('./components/dashboard/NotesView').then((m) => ({ default: m.NotesView }))
+);
+const OverviewView = lazy(() =>
+  import('./components/dashboard/OverviewView').then((m) => ({ default: m.OverviewView }))
+);
+const ProjectsView = lazy(() =>
+  import('./components/dashboard/ProjectsView').then((m) => ({ default: m.ProjectsView }))
+);
+const SkillsView = lazy(() =>
+  import('./components/dashboard/SkillsView').then((m) => ({ default: m.SkillsView }))
+);
+const BastionGateGame = lazy(() =>
+  import('./game/BastionGateGame').then((m) => ({ default: m.BastionGateGame }))
+);
+const ChangeLogTool = lazy(() =>
+  import('./components/tools/ChangeLogTool').then((m) => ({ default: m.ChangeLogTool }))
+);
+const CodexSandboxTool = lazy(() =>
+  import('./components/tools/CodexSandboxTool').then((m) => ({ default: m.CodexSandboxTool }))
+);
+const CommandBuilderTool = lazy(() =>
+  import('./components/tools/CommandBuilderTool').then((m) => ({ default: m.CommandBuilderTool }))
+);
+const EvidenceLogTool = lazy(() =>
+  import('./components/tools/EvidenceLogTool').then((m) => ({ default: m.EvidenceLogTool }))
+);
+const GuidesCatalogTool = lazy(() =>
+  import('./components/tools/GuidesCatalogTool').then((m) => ({ default: m.GuidesCatalogTool }))
+);
+const SubnetCalcTool = lazy(() =>
+  import('./components/tools/SubnetCalcTool').then((m) => ({ default: m.SubnetCalcTool }))
+);
+const TriageChecklistTool = lazy(() =>
+  import('./components/tools/TriageChecklistTool').then((m) => ({ default: m.TriageChecklistTool }))
+);
+const WindowsProfilesTool = lazy(() =>
+  import('./components/tools/WindowsProfilesTool').then((m) => ({ default: m.WindowsProfilesTool }))
+);
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   DEFAULT_NOTES,
@@ -75,7 +108,19 @@ const STORAGE_KEYS = {
   notes: 'draco_workspace_notes_v2',
   changelog: 'draco_lab_changelog_v2',
   mode: 'draco_workspace_mode_v1',
+  toolsOpen: 'draco_sidebar_tools_open_v1',
 };
+
+const TOOL_SECTIONS = new Set<DashboardSection>([
+  'profiles',
+  'changelog',
+  'commands',
+  'subnet',
+  'checklist',
+  'evidence',
+  'sandbox',
+  'guides',
+]);
 
 const CATALOG_MERGE_KEY = 'draco_catalog_merged_v3';
 
@@ -126,6 +171,10 @@ export default function App() {
   const [backupOpen, setBackupOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [gameOpen, setGameOpen] = useState(false);
+  const [defenceKey, setDefenceKey] = useState(0);
+  const [toolsExpanded, setToolsExpanded] = useState(() =>
+    readLocalJson(STORAGE_KEYS.toolsOpen, false)
+  );
   const handleCloseGame = useCallback(() => setGameOpen(false), []);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [focusedItem, setFocusedItem] = useState<{
@@ -165,6 +214,7 @@ export default function App() {
   useEffect(() => writeLocalJson(STORAGE_KEYS.skills, skills), [skills]);
   useEffect(() => writeLocalJson(STORAGE_KEYS.notes, notes), [notes]);
   useEffect(() => writeLocalJson(STORAGE_KEYS.changelog, changeLog), [changeLog]);
+  useEffect(() => writeLocalJson(STORAGE_KEYS.toolsOpen, toolsExpanded), [toolsExpanded]);
 
   const handleAddProject = (
     draft: Omit<SoftwareProject, 'id' | 'updatedAt'>
@@ -265,6 +315,7 @@ export default function App() {
 
   const navigateTo = (section: DashboardSection) => {
     setActiveSection(section);
+    if (TOOL_SECTIONS.has(section)) setToolsExpanded(true);
     setMobileNavOpen(false);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
@@ -275,8 +326,8 @@ export default function App() {
     count?: number;
     icon: typeof LayoutDashboard;
   }> = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'defence', label: 'Cyber Defence', icon: Shield },
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     {
       id: 'projects',
       label: 'Software Projects',
@@ -380,52 +431,55 @@ export default function App() {
               </button>
             );
           })}
+        </div>
+
+        <div className="space-y-1">
           <button
             type="button"
-            onClick={() => {
-              setMobileNavOpen(false);
-              setGameOpen(true);
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer text-[#C4D3CA] hover:bg-[#18201B] hover:text-[#EEF4F0]"
+            aria-expanded={toolsExpanded || TOOL_SECTIONS.has(activeSection)}
+            onClick={() => setToolsExpanded((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 px-2 py-1 text-xs font-semibold text-[#9FB0A6] hover:text-[#EEF4F0] rounded-md transition-colors cursor-pointer"
           >
-            <Gamepad2 className="w-4 h-4 shrink-0 text-emerald-400" aria-hidden="true" />
-            <span className="truncate">Bastion Gate</span>
+            <span className="inline-flex items-center gap-1.5">
+              {toolsExpanded || TOOL_SECTIONS.has(activeSection) ? (
+                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>Field Utilities</span>
+            </span>
+            <span className="font-mono text-[#6E8377] tabular-nums">{toolsNav.length}</span>
           </button>
+          {(toolsExpanded || TOOL_SECTIONS.has(activeSection)) &&
+            toolsNav.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateTo(item.id)}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-[#C4D3CA] hover:bg-[#18201B] hover:text-[#EEF4F0]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
         </div>
 
         <div className="space-y-1">
           <div className="px-2 pb-1 text-xs font-semibold text-[#6E8377]">
-            Field Utilities
-          </div>
-          {toolsNav.map((item) => {
-            const Icon = item.icon;
-            const active = activeSection === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigateTo(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-[#C4D3CA] hover:bg-[#18201B] hover:text-[#EEF4F0]'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="space-y-1">
-          <div className="px-2 pb-1 text-xs font-semibold text-[#6E8377]">
-            Public Showcase
+            Showcase &amp; Training
           </div>
           <button
             type="button"
             onClick={() => navigateTo('portfolio')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeSection === 'portfolio'
                 ? 'bg-emerald-600 text-white'
                 : 'text-[#C4D3CA] hover:bg-[#18201B] hover:text-[#EEF4F0]'
@@ -433,6 +487,17 @@ export default function App() {
           >
             <Briefcase className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">Portfolio & Guides</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileNavOpen(false);
+              setGameOpen(true);
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer text-[#C4D3CA] hover:bg-[#18201B] hover:text-[#EEF4F0]"
+          >
+            <Gamepad2 className="w-4 h-4 shrink-0 text-emerald-400" aria-hidden="true" />
+            <span className="truncate">Bastion Gate</span>
           </button>
         </div>
       </div>
@@ -573,8 +638,26 @@ export default function App() {
 
         <OfflineBannerAndUpdater />
 
-        <main className="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
-          {activeSection === 'overview' && (
+        <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto">
+          {activeSection === 'defence' && (
+            <DefenceFrameworkView
+              key={defenceKey}
+              onLaunchGame={() => setGameOpen(true)}
+            />
+          )}
+
+          {activeSection !== 'defence' && (
+            <Suspense
+              fallback={
+                <div
+                  className="bg-[#121815] border border-[#233029] rounded-xl p-8 min-h-[360px] flex items-center justify-center text-xs text-[#9FB0A6]"
+                  role="status"
+                >
+                  Loading {currentMeta.label}...
+                </div>
+              }
+            >
+              {activeSection === 'overview' && (
             <OverviewView
               activeMode={activeMode}
               onChangeMode={setActiveMode}
@@ -630,10 +713,6 @@ export default function App() {
                 });
               }}
             />
-          )}
-
-          {activeSection === 'defence' && (
-            <DefenceFrameworkView onLaunchGame={() => setGameOpen(true)} />
           )}
 
           {activeSection === 'projects' && (
@@ -752,41 +831,62 @@ export default function App() {
             </div>
           )}
 
-          {activeSection === 'portfolio' && (
-            <PortfolioPortalView onOpenContact={() => setContactOpen(true)} />
+              {activeSection === 'portfolio' && (
+                <PortfolioPortalView onOpenContact={() => setContactOpen(true)} />
+              )}
+            </Suspense>
           )}
         </main>
 
-        <footer className="border-t border-[#233029] px-4 sm:px-8 py-5 text-xs text-[#6E8377] flex flex-col sm:flex-row sm:items-center justify-between gap-2 max-w-6xl w-full mx-auto">
+        <footer className="border-t border-[#233029] px-4 sm:px-6 py-4 text-xs text-[#6E8377] flex flex-col sm:flex-row sm:items-center justify-between gap-2 max-w-6xl w-full mx-auto">
           <span>DRACO10101 · Draco10101 Cyber Lab</span>
-          <span>Offline-capable PWA & LocalStorage · Public pages omit personal details</span>
+          <span>Offline-capable PWA &amp; LocalStorage · Manual backup &amp; export</span>
         </footer>
       </div>
 
-      <BackupRestoreModal
-        isOpen={backupOpen}
-        onClose={() => setBackupOpen(false)}
-        projects={projects}
-        skills={skills}
-        notes={notes}
-        onImportSnapshot={(snap) => {
-          setProjects(snap.projects);
-          setSkills(snap.skills);
-          setNotes(snap.notes);
-        }}
-        onResetDefaults={() => {
-          setProjects(DEFAULT_PROJECTS);
-          setSkills(DEFAULT_SKILLS);
-          setNotes(DEFAULT_NOTES);
-        }}
-      />
+      {backupOpen && (
+        <Suspense fallback={null}>
+          <BackupRestoreModal
+            isOpen={backupOpen}
+            onClose={() => setBackupOpen(false)}
+            projects={projects}
+            skills={skills}
+            notes={notes}
+            onImportSnapshot={(snap) => {
+              setProjects(snap.projects);
+              setSkills(snap.skills);
+              setNotes(snap.notes);
+            }}
+            onDefenceRestored={() => setDefenceKey((k) => k + 1)}
+            onResetDefaults={() => {
+              setProjects(DEFAULT_PROJECTS);
+              setSkills(DEFAULT_SKILLS);
+              setNotes(DEFAULT_NOTES);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <ContactModal
-        isOpen={contactOpen}
-        onClose={() => setContactOpen(false)}
-      />
+      {contactOpen && (
+        <Suspense fallback={null}>
+          <ContactModal
+            isOpen={contactOpen}
+            onClose={() => setContactOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      {gameOpen && <BastionGateGame onExit={handleCloseGame} />}
+      {gameOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-[#080c0a] flex items-center justify-center text-xs font-mono text-[#9FB0A6]">
+              Loading Bastion Gate...
+            </div>
+          }
+        >
+          <BastionGateGame onExit={handleCloseGame} />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -147,19 +147,20 @@ def create_app(base_dir: Path = BASE_DIR):
 
     @app.middleware("http")
     async def attach_security_headers(request: Request, call_next):
-        remote = request.client.host if request.client else "unknown"
-        status_code, rule, detail = guard.check(
-            remote_ip=remote,
-            raw_path=request.url.path,
-            user_agent=request.headers.get("user-agent", ""),
-            forwarded_ip=request.headers.get("cf-connecting-ip"),
-        )
-        if status_code != 200:
-            if status_code == 403 or guard.should_audit_burst(remote, request.headers.get("cf-connecting-ip")):
-                coordinator.kb.append_audit("Draco Guard", rule.upper(), str(status_code), target=request.url.path[:240], details={"detail": detail})
-            extra = {"Retry-After": str(guard.window_seconds)} if status_code == 429 else {}
-            msg = "Forbidden" if status_code == 403 else "Rate limit exceeded"
-            return JSONResponse(status_code=status_code, content={"error": msg}, headers={**security_headers, **extra})
+        if request.method != "OPTIONS":
+            remote = request.client.host if request.client else "unknown"
+            status_code, rule, detail = guard.check(
+                remote_ip=remote,
+                raw_path=request.url.path,
+                user_agent=request.headers.get("user-agent", ""),
+                forwarded_ip=request.headers.get("cf-connecting-ip"),
+            )
+            if status_code != 200:
+                if status_code == 403 or guard.should_audit_burst(remote, request.headers.get("cf-connecting-ip")):
+                    coordinator.kb.append_audit("Draco Guard", rule.upper(), str(status_code), target=request.url.path[:240], details={"detail": detail})
+                extra = {"Retry-After": str(guard.window_seconds)} if status_code == 429 else {}
+                msg = "Forbidden" if status_code == 403 else "Rate limit exceeded"
+                return JSONResponse(status_code=status_code, content={"error": msg}, headers={**security_headers, **extra})
         response = await call_next(request)
         for key, value in security_headers.items():
             response.headers.setdefault(key, value)
@@ -207,6 +208,15 @@ def create_app(base_dir: Path = BASE_DIR):
         decision: str = Field(pattern=r"^(approved|rejected|deferred)$")
         reviewer: str = Field(default="DRACO10101", min_length=1, max_length=64)
         note: str = Field(default="", max_length=500)
+
+    class ChatMessage(BaseModel):
+        role: Literal["user", "assistant"]
+        content: str = Field(min_length=1, max_length=2000)
+
+    class TriageChatPayload(BaseModel):
+        messages: list[ChatMessage] = Field(min_length=1, max_length=12)
+        log_context: str = Field(default="", max_length=12000)
+        assessment_id: str = Field(default="", max_length=20)
 
     if dashboard_dir.exists():
         app.mount("/static", StaticFiles(directory=str(dashboard_dir)), name="static")
@@ -338,6 +348,25 @@ def create_app(base_dir: Path = BASE_DIR):
             "provider": result["provider"],
             "model": result["model"],
             "brief": result["brief"],
+            "detail": result["detail"],
+        }
+
+    @app.post("/api/llm/chat", dependencies=[Depends(verify_optional_token)])
+    def local_llm_chat(payload: TriageChatPayload):
+        clean_id = payload.assessment_id.strip()
+        if clean_id and not re.fullmatch(r"asm-[a-f0-9]{10}", clean_id):
+            raise HTTPException(status_code=400, detail="Invalid assessment ID.")
+        result = coordinator.chat_with_local_llm(
+            messages=[m.model_dump() for m in payload.messages],
+            log_context=payload.log_context,
+            assessment_id=clean_id,
+        )
+        if not result["ok"]:
+            raise HTTPException(status_code=int(result.get("status_code", 503)), detail=result["detail"])
+        return {
+            "provider": result["provider"],
+            "model": result["model"],
+            "reply": result["reply"],
             "detail": result["detail"],
         }
 

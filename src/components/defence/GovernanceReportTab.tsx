@@ -37,8 +37,9 @@ import {
   downloadTextFile as downloadText,
   todayIsoDate,
 } from '../../utils/browserHelpers';
+import { EvidenceVerifierPanel, RunComparisonPanel } from './CompareAndVerifyPanel';
 
-type GovTab = 'approvals' | 'reports' | 'audit';
+type GovTab = 'approvals' | 'reports' | 'compare' | 'verify' | 'audit';
 
 interface GovernanceReportTabProps {
   runs: AssessmentRun[];
@@ -279,13 +280,15 @@ export function GovernanceReportTab({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
-          className="flex items-center gap-1 p-1 bg-[#121815] border border-[#233029] rounded-lg"
+          className="flex flex-wrap items-center gap-1 p-1 bg-[#121815] border border-[#233029] rounded-lg"
           role="tablist"
           aria-label="Governance sections"
         >
           {[
             { id: 'approvals' as GovTab, label: 'Risk & Approval Gate' },
             { id: 'reports' as GovTab, label: 'Report Generator' },
+            { id: 'compare' as GovTab, label: 'Compare Runs' },
+            { id: 'verify' as GovTab, label: 'Verify Evidence' },
             { id: 'audit' as GovTab, label: 'Audit Trail' },
           ].map((tab) => (
             <button
@@ -305,7 +308,7 @@ export function GovernanceReportTab({
           ))}
         </div>
 
-        {runs.length > 0 && subTab !== 'audit' && (
+        {runs.length > 0 && subTab !== 'audit' && subTab !== 'compare' && subTab !== 'verify' && (
           <label className="flex items-center gap-2 text-xs text-[#9FB0A6]">
             <span>Assessment:</span>
             <select
@@ -813,6 +816,12 @@ export function GovernanceReportTab({
           )}
         </section>
       )}
+
+      {subTab === 'compare' && (
+        <RunComparisonPanel runs={runs} findings={findings} />
+      )}
+
+      {subTab === 'verify' && <EvidenceVerifierPanel />}
     </div>
   );
 }

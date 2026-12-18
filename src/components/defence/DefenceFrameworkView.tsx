@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Play,
@@ -41,28 +41,64 @@ import {
   readLocalJson as readStore,
   writeLocalJson as writeStore,
 } from '../../utils/browserHelpers';
-import { AgentArchitectureFlow } from './AgentArchitectureFlow';
-import { AnalysisWorkbenchTab } from './AnalysisWorkbenchTab';
+import {
+  BACKEND_URL_KEY,
+  checkLocalBackend,
+  DEFAULT_BACKEND_URL,
+  DEFAULT_LLAMA_URL,
+  DEFENCE_STORAGE_KEYS as KEYS,
+  LLAMA_MODEL_KEY,
+  LLAMA_URL_KEY,
+  LocalBackendHealth,
+  pullLocalBackendSnapshot,
+  runLocalBackendAssessment,
+  sendLocalBackendDecision,
+} from '../../utils/localBridge';
 import { FreeCliTab } from './FreeCliTab';
-import { GovernanceReportTab } from './GovernanceReportTab';
-import { TermuxBlueprintTab } from './TermuxBlueprintTab';
+import { LocalBackendPanel } from './LocalBackendPanel';
 
-type DefenceTab = 'cli' | 'pipeline' | 'modules' | 'governance' | 'blueprint';
+const AgentArchitectureFlow = lazy(() =>
+  import('./AgentArchitectureFlow').then((m) => ({ default: m.AgentArchitectureFlow }))
+);
+const AnalysisWorkbenchTab = lazy(() =>
+  import('./AnalysisWorkbenchTab').then((m) => ({ default: m.AnalysisWorkbenchTab }))
+);
+const GovernanceReportTab = lazy(() =>
+  import('./GovernanceReportTab').then((m) => ({ default: m.GovernanceReportTab }))
+);
+const TermuxBlueprintTab = lazy(() =>
+  import('./TermuxBlueprintTab').then((m) => ({ default: m.TermuxBlueprintTab }))
+);
+const TriageChatTab = lazy(() =>
+  import('./TriageChatTab').then((m) => ({ default: m.TriageChatTab }))
+);
+
+type DefenceTab = 'cli' | 'triage' | 'pipeline' | 'modules' | 'governance' | 'blueprint';
 
 interface DefenceFrameworkViewProps {
   onLaunchGame?: () => void;
 }
 
-const KEYS = {
-  scopes: 'draco_defence_scopes_v1',
-  assets: 'draco_defence_assets_v1',
-  advisories: 'draco_defence_advisories_v1',
-  runs: 'draco_defence_runs_v1',
-  findings: 'draco_defence_findings_v1',
-  recommendations: 'draco_defence_recs_v1',
-  audit: 'draco_defence_audit_v1',
-  mode: 'draco_defence_mode_v1',
-};
+function mergeByKey<T>(incoming: T[], existing: T[], keyOf: (item: T) => string): T[] {
+  const map = new Map<string, T>();
+  for (const item of incoming) map.set(keyOf(item).toLowerCase(), item);
+  for (const item of existing) {
+    const k = keyOf(item).toLowerCase();
+    if (!map.has(k)) map.set(k, item);
+  }
+  return Array.from(map.values());
+}
+
+function TabLoadingFallback() {
+  return (
+    <div
+      className="bg-[#121815] border border-[#233029] rounded-xl p-6 min-h-[320px] flex items-center justify-center text-xs text-[#9FB0A6]"
+      role="status"
+    >
+      Loading workspace module...
+    </div>
+  );
+}
 
 
 const IDLE_NODES: Record<AgentNodeId, NodeRunStatus> = {
@@ -128,6 +164,23 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
     count: number;
     message: string;
   } | null>(null);
+  const [llamaUrl, setLlamaUrl] = useState(() =>
+    readStore(LLAMA_URL_KEY, DEFAULT_LLAMA_URL)
+  );
+  const [llamaModel, setLlamaModel] = useState(() =>
+    readStore(LLAMA_MODEL_KEY, 'local-gguf')
+  );
+  const [backendUrl, setBackendUrl] = useState(() =>
+    readStore(BACKEND_URL_KEY, DEFAULT_BACKEND_URL)
+  );
+  // Optional bearer token for the user's own loopback FastAPI server; kept strictly in JS memory.
+  const [backendToken, setBackendToken] = useState('');
+  const [backendHealth, setBackendHealth] = useState<LocalBackendHealth | null>(null);
+  const [backendBusy, setBackendBusy] = useState<'idle' | 'check' | 'pull' | 'run'>('idle');
+  const [backendNote, setBackendNote] = useState<{
+    tone: 'idle' | 'ok' | 'warn';
+    text: string;
+  } | null>(null);
 
   useEffect(() => writeStore(KEYS.mode, mode), [mode]);
   useEffect(() => writeStore(KEYS.scopes, scopeRules), [scopeRules]);
@@ -136,6 +189,9 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
   useEffect(() => writeStore(KEYS.runs, runs), [runs]);
   useEffect(() => writeStore(KEYS.findings, findings), [findings]);
   useEffect(() => writeStore(KEYS.recommendations, recommendations), [recommendations]);
+  useEffect(() => writeStore(LLAMA_URL_KEY, llamaUrl), [llamaUrl]);
+  useEffect(() => writeStore(LLAMA_MODEL_KEY, llamaModel), [llamaModel]);
+  useEffect(() => writeStore(BACKEND_URL_KEY, backendUrl), [backendUrl]);
   useEffect(() => {
     auditRef.current = auditEntries;
     writeStore(KEYS.audit, auditEntries);
@@ -165,15 +221,19 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
     [scopeRules]
   );
 
+  const latestFindings = useMemo(
+    () => (latestRun ? findings.filter((f) => f.assessmentId === latestRun.id) : []),
+    [findings, latestRun]
+  );
+
   const findingCountsByAgent = useMemo(() => {
     if (!latestRun) return {};
-    const scoped = findings.filter((f) => f.assessmentId === latestRun.id);
     return {
-      logs: scoped.filter((f) => f.agent === 'Log Analysis').length,
-      vuln: scoped.filter((f) => f.agent === 'Vulnerability Intelligence').length,
-      config: scoped.filter((f) => f.agent === 'Configuration Audit').length,
+      logs: latestFindings.filter((f) => f.agent === 'Log Analysis').length,
+      vuln: latestFindings.filter((f) => f.agent === 'Vulnerability Intelligence').length,
+      config: latestFindings.filter((f) => f.agent === 'Configuration Audit').length,
     };
-  }, [findings, latestRun]);
+  }, [latestFindings, latestRun]);
 
   const appendAudit = (params: {
     actor: string;
@@ -381,6 +441,103 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
           setNodeStatuses((prev) => ({ ...prev, approval: 'complete' }));
         }
       }
+      if (backendHealth?.ok) {
+        await sendLocalBackendDecision({
+          rawUrl: backendUrl,
+          token: backendToken,
+          recId,
+          decision,
+          reviewer,
+          note,
+        });
+      }
+    }
+  };
+
+  const handleCheckBackend = async (): Promise<string> => {
+    setBackendBusy('check');
+    setBackendNote(null);
+    try {
+      const res = await checkLocalBackend(backendUrl);
+      setBackendHealth(res);
+      return res.message;
+    } finally {
+      setBackendBusy('idle');
+    }
+  };
+
+  const handlePullBackend = async (): Promise<string> => {
+    setBackendBusy('pull');
+    setBackendNote(null);
+    try {
+      const res = await pullLocalBackendSnapshot(backendUrl, backendToken);
+      if (!res.ok) {
+        setBackendNote({ tone: 'warn', text: res.error });
+        return res.error;
+      }
+      const snap = res.snapshot;
+      setScopeRules((prev) => mergeByKey(snap.scopes, prev, (s) => s.target));
+      setAssets((prev) => mergeByKey(snap.assets, prev, (a) => a.hostname));
+      setRuns((prev) =>
+        mergeByKey(snap.runs, prev, (r) => r.id).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        )
+      );
+      setFindings((prev) => mergeByKey(snap.findings, prev, (f) => f.id));
+      setRecommendations((prev) => mergeByKey(snap.recommendations, prev, (r) => r.id));
+      if (snap.runs[0]) setActiveRunId(snap.runs[0].id);
+      await appendAudit({
+        actor: 'Local Backend Bridge',
+        action: 'BACKEND_PULL',
+        target: backendUrl,
+        outcome: 'OK',
+        details: `Merged ${snap.scopes.length} scopes, ${snap.assets.length} assets, ${snap.runs.length} runs from SQLite (${snap.auditEntriesCount} server audit entries).`,
+      });
+      const msg = `Pulled ${snap.scopes.length} scope(s), ${snap.assets.length} asset(s), and ${snap.runs.length} run(s) from the local Python server into browser storage.`;
+      setBackendNote({ tone: 'ok', text: msg });
+      setBackendHealth((prev) =>
+        prev ? { ...prev, ok: true, auditEntries: snap.auditEntriesCount } : prev
+      );
+      return msg;
+    } finally {
+      setBackendBusy('idle');
+    }
+  };
+
+  const handleRunRemoteAssessment = async (): Promise<void> => {
+    setBackendBusy('run');
+    setBackendNote(null);
+    try {
+      const res = await runLocalBackendAssessment({
+        rawUrl: backendUrl,
+        token: backendToken,
+        target: selectedTarget,
+        mode,
+        logText,
+        configText,
+      });
+      if (!res.ok) {
+        setBackendNote({ tone: 'warn', text: res.error });
+        return;
+      }
+      setRuns((prev) => [res.run, ...prev.filter((r) => r.id !== res.run.id)]);
+      setFindings((prev) => mergeByKey(res.findings, prev, (f) => f.id));
+      setRecommendations((prev) => mergeByKey(res.recommendations, prev, (r) => r.id));
+      setActiveRunId(res.run.id);
+      setRunFeedback(`[Local Python server] ${res.run.summary}`);
+      await appendAudit({
+        actor: 'Local Backend Bridge',
+        action: 'BACKEND_RUN',
+        target: res.run.target,
+        outcome: res.run.status === 'blocked_by_scope' ? 'DENIED' : 'OK',
+        details: `${res.run.id}: ${res.findings.length} findings, risk ${res.run.riskScore}/100 (stored in local SQLite).`,
+      });
+      setBackendNote({
+        tone: res.run.status === 'blocked_by_scope' ? 'warn' : 'ok',
+        text: `Saved ${res.run.id} on local SQLite (${res.findings.length} findings, ${res.recommendations.length} queued recommendations).`,
+      });
+    } finally {
+      setBackendBusy('idle');
     }
   };
 
@@ -392,25 +549,19 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
   const activeModeSpec = DEFENCE_MODES.find((m) => m.id === mode)!;
 
   return (
-    <div className="space-y-6">
-      <section className="bg-[#121815] border border-[#233029] rounded-xl p-5 sm:p-7 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5">
-          <div className="space-y-1.5 max-w-2xl">
-            <p className="text-xs font-semibold text-emerald-400">
-              DRACO10101 · Core v1.0 · Offline-First Defensive Framework
-            </p>
-            <h1 className="text-2xl sm:text-3xl font-bold text-[#EEF4F0] tracking-tight text-balance">
-              Multi-Agent Cyber Defence Framework
+    <div className="space-y-4">
+      <section className="bg-[#121815] border border-[#233029] rounded-xl p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <h1 className="text-xl sm:text-2xl font-bold text-[#EEF4F0] tracking-tight text-balance">
+              DRACO10101 Cyber Defence Workbench
             </h1>
-            <p className="text-sm text-[#9FB0A6] leading-relaxed">
-              Authorised security assessment, log review, offline vulnerability matching, configuration auditing, and human-approved remediation — built for low-RAM Android Termux and Windows with zero AI API or Docker required.
+            <p className="text-xs sm:text-sm text-[#9FB0A6]">
+              Offline-first defensive assessment, scope checks, local triage, and human-approved remediation.
             </p>
           </div>
 
-          <div className="space-y-1.5 shrink-0">
-            <div className="text-xs font-semibold text-[#9FB0A6]">
-              Operating Mode
-            </div>
+          <div className="flex flex-col sm:items-end gap-1 shrink-0">
             <div
               className="grid grid-cols-4 gap-1 p-1 bg-[#0B0F0D] border border-[#233029] rounded-lg"
               role="radiogroup"
@@ -433,23 +584,23 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-[#6E8377] max-w-xs">
+            <p className="text-[11px] text-[#6E8377] max-w-xs sm:text-right">
               {activeModeSpec.description}
             </p>
           </div>
         </div>
 
-        <div className="pt-4 border-t border-[#233029] flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="pt-3 border-t border-[#233029] flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
             <label className="flex items-center gap-2 text-xs text-[#9FB0A6] shrink-0">
-              <span>Target:</span>
+              <span>Target</span>
               <input
                 list="draco-scope-targets"
                 value={selectedTarget}
                 onChange={(e) => setSelectedTarget(e.target.value)}
                 placeholder="Enter hostname..."
                 aria-label="Assessment target hostname"
-                className="w-52 px-3 py-2 font-mono text-xs bg-[#0B0F0D] border border-[#233029] rounded-lg text-[#EEF4F0] focus:outline-none focus:border-emerald-500"
+                className="w-48 px-3 py-1.5 font-mono text-xs bg-[#0B0F0D] border border-[#233029] rounded-lg text-[#EEF4F0] focus:outline-none focus:border-emerald-500"
               />
               <datalist id="draco-scope-targets">
                 {targetChoices.map((name) => (
@@ -476,10 +627,10 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
             type="button"
             disabled={isRunning}
             onClick={() => void handleRunAssessment()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Play className="w-4 h-4" aria-hidden="true" />
-            <span>{isRunning ? 'Running Agents...' : 'Run Assessment'}</span>
+            <span>{isRunning ? 'Running...' : 'Run Assessment'}</span>
           </button>
         </div>
 
@@ -513,65 +664,56 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
         )}
       </section>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#121815] border border-[#233029] rounded-xl divide-x divide-[#233029] overflow-hidden">
         <button
           type="button"
           onClick={() => setActiveTab('modules')}
-          className="text-left bg-[#121815] border border-[#233029] hover:border-emerald-500/40 rounded-xl p-4 transition-colors cursor-pointer"
+          className="text-left px-4 py-3 hover:bg-[#18201B] transition-colors cursor-pointer border-b lg:border-b-0 border-[#233029]"
         >
           <div className="text-xs text-[#9FB0A6]">Approved Scopes</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-[#EEF4F0] mt-1">
+          <div className="text-lg font-bold font-mono tabular-nums text-[#EEF4F0] mt-0.5">
             {activeScopeCount}
             <span className="text-xs font-normal text-[#6E8377]">
-              {' '}
-              / {scopeRules.length}
+              {' '}/ {scopeRules.length} · {assets.length} assets
             </span>
           </div>
-          <div className="text-xs text-[#6E8377] mt-0.5 tabular-nums">
-            {assets.length} inventoried assets
-          </div>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('governance')}
-          className="text-left bg-[#121815] border border-[#233029] hover:border-emerald-500/40 rounded-xl p-4 transition-colors cursor-pointer"
+          className="text-left px-4 py-3 hover:bg-[#18201B] transition-colors cursor-pointer border-b lg:border-b-0 border-[#233029]"
         >
           <div className="text-xs text-[#9FB0A6]">Latest Risk Score</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-[#EEF4F0] mt-1">
+          <div className="text-lg font-bold font-mono tabular-nums text-[#EEF4F0] mt-0.5">
             {latestRun ? latestRun.riskScore : '—'}
-            <span className="text-xs font-normal text-[#6E8377]"> / 100</span>
-          </div>
-          <div className="text-xs text-[#9FB0A6] mt-0.5">
-            {latestRun ? `${latestRun.riskTier} priority` : 'Run first assessment'}
+            <span className="text-xs font-normal text-[#6E8377]">
+              {' '}/ 100{latestRun ? ` · ${latestRun.riskTier}` : ''}
+            </span>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('governance')}
-          className="text-left bg-[#121815] border border-[#233029] hover:border-emerald-500/40 rounded-xl p-4 transition-colors cursor-pointer"
+          className="text-left px-4 py-3 hover:bg-[#18201B] transition-colors cursor-pointer border-l-0 lg:border-l"
         >
           <div className="text-xs text-[#9FB0A6]">Awaiting Approval</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-amber-300 mt-1">
+          <div className="text-lg font-bold font-mono tabular-nums text-amber-300 mt-0.5">
             {pendingApprovalsCount}
-          </div>
-          <div className="text-xs text-[#6E8377] mt-0.5">
-            Human gate enforced
+            <span className="text-xs font-normal text-[#6E8377]"> · human gate</span>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('governance')}
-          className="text-left bg-[#121815] border border-[#233029] hover:border-emerald-500/40 rounded-xl p-4 transition-colors cursor-pointer"
+          className="text-left px-4 py-3 hover:bg-[#18201B] transition-colors cursor-pointer"
         >
-          <div className="text-xs text-[#9FB0A6]">Audit Chain Entries</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-[#EEF4F0] mt-1">
+          <div className="text-xs text-[#9FB0A6]">Audit Chain</div>
+          <div className="text-lg font-bold font-mono tabular-nums text-[#EEF4F0] mt-0.5">
             {auditEntries.length}
-          </div>
-          <div className="text-xs text-emerald-400 mt-0.5">
-            SHA-256 linked
+            <span className="text-xs font-normal text-emerald-400"> · SHA-256</span>
           </div>
         </button>
       </div>
@@ -582,11 +724,12 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
         aria-label="Cyber Defence workspace views"
       >
         {[
-          { id: 'cli' as DefenceTab, label: 'Free CLI & llama.cpp' },
-          { id: 'pipeline' as DefenceTab, label: 'Pipeline & Run' },
+          { id: 'cli' as DefenceTab, label: 'Free CLI' },
+          { id: 'triage' as DefenceTab, label: 'Triage Chat' },
+          { id: 'pipeline' as DefenceTab, label: 'Pipeline' },
           { id: 'modules' as DefenceTab, label: 'Scope & Modules' },
-          { id: 'governance' as DefenceTab, label: 'Approvals & Reports' },
-          { id: 'blueprint' as DefenceTab, label: 'Termux & Hardening' },
+          { id: 'governance' as DefenceTab, label: 'Reports & Gate' },
+          { id: 'blueprint' as DefenceTab, label: 'Termux & Setup' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -615,67 +758,117 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
           findings={findings}
           recommendations={recommendations}
           auditEntries={auditEntries}
+          llamaUrl={llamaUrl}
+          onLlamaUrlChange={setLlamaUrl}
+          llamaModel={llamaModel}
+          onLlamaModelChange={setLlamaModel}
           onRunAssessmentForTarget={(target) => handleRunAssessment(target, true)}
           onDecideRecommendation={(id, dec, rev, note) =>
             void handleDecideRecommendation(id, dec, rev, note)
           }
+          onCheckBackend={handleCheckBackend}
+          onPullBackend={handlePullBackend}
+          onOpenTriageChat={() => setActiveTab('triage')}
           onLaunchGame={onLaunchGame}
+          backendPanel={
+            <LocalBackendPanel
+              backendUrl={backendUrl}
+              onBackendUrlChange={setBackendUrl}
+              backendToken={backendToken}
+              onBackendTokenChange={setBackendToken}
+              health={backendHealth}
+              busyAction={backendBusy}
+              actionNote={backendNote}
+              selectedTarget={selectedTarget}
+              onCheck={async () => {
+                await handleCheckBackend();
+              }}
+              onPull={async () => {
+                await handlePullBackend();
+              }}
+              onRunRemote={handleRunRemoteAssessment}
+            />
+          }
         />
+      )}
+
+      {activeTab === 'triage' && (
+        <Suspense fallback={<TabLoadingFallback />}>
+          <TriageChatTab
+            llamaUrl={llamaUrl}
+            llamaModel={llamaModel}
+            backendUrl={backendUrl}
+            backendToken={backendToken}
+            activeLogText={logText}
+            latestRun={latestRun}
+            latestFindings={latestFindings}
+          />
+        </Suspense>
       )}
 
       {activeTab === 'pipeline' && (
-        <AgentArchitectureFlow
-          nodeStatuses={nodeStatuses}
-          findingCountsByAgent={findingCountsByAgent}
-        />
+        <Suspense fallback={<TabLoadingFallback />}>
+          <AgentArchitectureFlow
+            nodeStatuses={nodeStatuses}
+            findingCountsByAgent={findingCountsByAgent}
+          />
+        </Suspense>
       )}
 
       {activeTab === 'modules' && (
-        <AnalysisWorkbenchTab
-          scopeRules={scopeRules}
-          onAddScope={(rule) => setScopeRules((prev) => [rule, ...prev])}
-          onToggleScope={(id) =>
-            setScopeRules((prev) =>
-              prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r))
-            )
-          }
-          onDeleteScope={(id) =>
-            setScopeRules((prev) => prev.filter((r) => r.id !== id))
-          }
-          assets={assets}
-          onAddAsset={(asset) => setAssets((prev) => [asset, ...prev])}
-          onDeleteAsset={(id) =>
-            setAssets((prev) => prev.filter((a) => a.id !== id))
-          }
-          advisories={advisories}
-          onAddAdvisory={(adv) => setAdvisories((prev) => [adv, ...prev])}
-          logText={logText}
-          onLogTextChange={setLogText}
-          configText={configText}
-          onConfigTextChange={setConfigText}
-          onRunAssessment={() => void handleRunAssessment()}
-          selectedTarget={selectedTarget}
-          onSelectTarget={setSelectedTarget}
-        />
+        <Suspense fallback={<TabLoadingFallback />}>
+          <AnalysisWorkbenchTab
+            scopeRules={scopeRules}
+            onAddScope={(rule) => setScopeRules((prev) => [rule, ...prev])}
+            onToggleScope={(id) =>
+              setScopeRules((prev) =>
+                prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r))
+              )
+            }
+            onDeleteScope={(id) =>
+              setScopeRules((prev) => prev.filter((r) => r.id !== id))
+            }
+            assets={assets}
+            onAddAsset={(asset) => setAssets((prev) => [asset, ...prev])}
+            onDeleteAsset={(id) =>
+              setAssets((prev) => prev.filter((a) => a.id !== id))
+            }
+            advisories={advisories}
+            onAddAdvisory={(adv) => setAdvisories((prev) => [adv, ...prev])}
+            logText={logText}
+            onLogTextChange={setLogText}
+            configText={configText}
+            onConfigTextChange={setConfigText}
+            onRunAssessment={() => void handleRunAssessment()}
+            selectedTarget={selectedTarget}
+            onSelectTarget={setSelectedTarget}
+          />
+        </Suspense>
       )}
 
       {activeTab === 'governance' && (
-        <GovernanceReportTab
-          runs={runs}
-          activeRunId={activeRunId}
-          onSelectRun={setActiveRunId}
-          findings={findings}
-          recommendations={recommendations}
-          onDecideRecommendation={(id, dec, rev, note) =>
-            void handleDecideRecommendation(id, dec, rev, note)
-          }
-          auditEntries={auditEntries}
-          chainCheck={chainCheck}
-          onVerifyChain={() => void handleVerifyChain()}
-        />
+        <Suspense fallback={<TabLoadingFallback />}>
+          <GovernanceReportTab
+            runs={runs}
+            activeRunId={activeRunId}
+            onSelectRun={setActiveRunId}
+            findings={findings}
+            recommendations={recommendations}
+            onDecideRecommendation={(id, dec, rev, note) =>
+              void handleDecideRecommendation(id, dec, rev, note)
+            }
+            auditEntries={auditEntries}
+            chainCheck={chainCheck}
+            onVerifyChain={() => void handleVerifyChain()}
+          />
+        </Suspense>
       )}
 
-      {activeTab === 'blueprint' && <TermuxBlueprintTab />}
+      {activeTab === 'blueprint' && (
+        <Suspense fallback={<TabLoadingFallback />}>
+          <TermuxBlueprintTab />
+        </Suspense>
+      )}
     </div>
   );
 }
