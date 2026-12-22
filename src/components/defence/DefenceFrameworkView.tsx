@@ -72,6 +72,9 @@ const TermuxBlueprintTab = lazy(() =>
 const TriageChatTab = lazy(() =>
   import('./TriageChatTab').then((m) => ({ default: m.TriageChatTab }))
 );
+const RiskTrendPanel = lazy(() =>
+  import('./RiskTrendPanel').then((m) => ({ default: m.RiskTrendPanel }))
+);
 
 type DefenceTab = 'cli' | 'triage' | 'pipeline' | 'modules' | 'governance' | 'blueprint';
 
@@ -717,6 +720,39 @@ export function DefenceFrameworkView({ onLaunchGame }: DefenceFrameworkViewProps
           </div>
         </button>
       </div>
+
+      {runs.length > 0 ? (
+        <Suspense
+          fallback={
+            <div className="bg-[#121815] border border-[#233029] rounded-xl p-5 text-xs text-[#9FB0A6]">
+              Loading risk &amp; vulnerability trend chart...
+            </div>
+          }
+        >
+          <RiskTrendPanel
+            runs={runs}
+            findings={findings}
+            onSelectRun={(runId) => {
+              setActiveRunId(runId);
+              setActiveTab('governance');
+            }}
+          />
+        </Suspense>
+      ) : (
+        <div className="bg-[#121815] border border-[#233029] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9FB0A6]">
+          <span>
+            <strong className="text-[#EEF4F0] font-semibold">Historical Risk &amp; Vulnerability Trends:</strong>{' '}
+            Charts appear automatically after your first assessment run.
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleRunAssessment()}
+            className="text-emerald-400 hover:underline font-medium whitespace-nowrap cursor-pointer"
+          >
+            Run first assessment
+          </button>
+        </div>
+      )}
 
       <div
         className="flex items-center gap-1 p-1 bg-[#121815] border border-[#233029] rounded-lg overflow-x-auto max-w-full"

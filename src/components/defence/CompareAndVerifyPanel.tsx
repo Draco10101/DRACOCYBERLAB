@@ -33,6 +33,23 @@ const SEVERITY_TEXT: Record<FindingSeverity, string> = {
 };
 
 const SEVERITIES: FindingSeverity[] = ['Critical', 'High', 'Medium', 'Low', 'Info'];
+const FILTER_SEVERITIES: Array<'All' | Exclude<FindingSeverity, 'Info'>> = [
+  'All',
+  'Critical',
+  'High',
+  'Medium',
+  'Low',
+];
+
+type SeverityFilter = (typeof FILTER_SEVERITIES)[number];
+
+const FILTER_ACTIVE_STYLE: Record<SeverityFilter, string> = {
+  All: 'bg-emerald-600 text-white border-emerald-600',
+  Critical: 'bg-red-500/20 text-red-300 border-red-500/50',
+  High: 'bg-amber-500/20 text-amber-300 border-amber-500/50',
+  Medium: 'bg-amber-300/15 text-amber-200 border-amber-300/40',
+  Low: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50',
+};
 
 function formatRunDate(iso: string): string {
   return iso.replace('T', ' ').slice(0, 16);
@@ -67,6 +84,7 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
 
   const [baselineId, setBaselineId] = useState(defaultPair.base);
   const [comparisonId, setComparisonId] = useState(defaultPair.comp);
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('All');
   const [showUnchanged, setShowUnchanged] = useState(false);
   const [copiedDiff, setCopiedDiff] = useState(false);
 
@@ -86,20 +104,68 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
     return compareAssessmentRuns(resolvedBaseline, resolvedComparison, findings);
   }, [resolvedBaseline, resolvedComparison, findings]);
 
-  const resolvedVulnCount = useMemo(
+  const filteredAdded = useMemo(
     () =>
       diff
-        ? diff.fixed.filter((f) => f.agent === 'Vulnerability Intelligence').length
-        : 0,
-    [diff]
+        ? severityFilter === 'All'
+          ? diff.added
+          : diff.added.filter((f) => f.severity === severityFilter)
+        : [],
+    [diff, severityFilter]
+  );
+
+  const filteredFixed = useMemo(
+    () =>
+      diff
+        ? severityFilter === 'All'
+          ? diff.fixed
+          : diff.fixed.filter((f) => f.severity === severityFilter)
+        : [],
+    [diff, severityFilter]
+  );
+
+  const filteredUnchanged = useMemo(
+    () =>
+      diff
+        ? severityFilter === 'All'
+          ? diff.unchanged
+          : diff.unchanged.filter((f) => f.severity === severityFilter)
+        : [],
+    [diff, severityFilter]
+  );
+
+  const filterCounts = useMemo(() => {
+    const counts: Record<SeverityFilter, number> = {
+      All: 0,
+      Critical: 0,
+      High: 0,
+      Medium: 0,
+      Low: 0,
+    };
+    if (!diff) return counts;
+    const all = [...diff.added, ...diff.fixed, ...diff.unchanged];
+    counts.All = all.length;
+    for (const f of all) {
+      if (
+        f.severity === 'Critical' ||
+        f.severity === 'High' ||
+        f.severity === 'Medium' ||
+        f.severity === 'Low'
+      ) {
+        counts[f.severity] += 1;
+      }
+    }
+    return counts;
+  }, [diff]);
+
+  const resolvedVulnCount = useMemo(
+    () => filteredFixed.filter((f) => f.agent === 'Vulnerability Intelligence').length,
+    [filteredFixed]
   );
 
   const newVulnCount = useMemo(
-    () =>
-      diff
-        ? diff.added.filter((f) => f.agent === 'Vulnerability Intelligence').length
-        : 0,
-    [diff]
+    () => filteredAdded.filter((f) => f.agent === 'Vulnerability Intelligence').length,
+    [filteredAdded]
   );
 
   const handleSwap = () => {
@@ -268,10 +334,15 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
                 <div className="text-[11px] text-[#9FB0A6]">Newly Introduced</div>
                 <div
                   className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${
-                    diff.added.length > 0 ? 'text-amber-300' : 'text-[#EEF4F0]'
+                    filteredAdded.length > 0 ? 'text-amber-300' : 'text-[#EEF4F0]'
                   }`}
                 >
-                  {diff.added.length}
+                  {filteredAdded.length}
+                  {severityFilter !== 'All' && (
+                    <span className="text-xs font-normal text-[#6E8377]">
+                      {' '}/ {diff.added.length}
+                    </span>
+                  )}
                 </div>
                 {newVulnCount > 0 && (
                   <div className="text-[11px] text-[#9FB0A6] tabular-nums">
@@ -283,10 +354,15 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
                 <div className="text-[11px] text-[#9FB0A6]">Resolved</div>
                 <div
                   className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${
-                    diff.fixed.length > 0 ? 'text-emerald-400' : 'text-[#EEF4F0]'
+                    filteredFixed.length > 0 ? 'text-emerald-400' : 'text-[#EEF4F0]'
                   }`}
                 >
-                  {diff.fixed.length}
+                  {filteredFixed.length}
+                  {severityFilter !== 'All' && (
+                    <span className="text-xs font-normal text-[#6E8377]">
+                      {' '}/ {diff.fixed.length}
+                    </span>
+                  )}
                 </div>
                 {resolvedVulnCount > 0 && (
                   <div className="text-[11px] text-[#9FB0A6] tabular-nums">
@@ -297,8 +373,45 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
               <div className="px-4 py-3">
                 <div className="text-[11px] text-[#9FB0A6]">Unchanged</div>
                 <div className="text-lg font-bold font-mono tabular-nums text-[#C4D3CA] mt-0.5">
-                  {diff.unchanged.length}
+                  {filteredUnchanged.length}
+                  {severityFilter !== 'All' && (
+                    <span className="text-xs font-normal text-[#6E8377]">
+                      {' '}/ {diff.unchanged.length}
+                    </span>
+                  )}
                 </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-[#9FB0A6]">Filter by severity</span>
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="tablist"
+                aria-label="Filter comparison findings by severity"
+              >
+                {FILTER_SEVERITIES.map((sev) => {
+                  const active = severityFilter === sev;
+                  return (
+                    <button
+                      key={sev}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSeverityFilter(sev)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 tabular-nums cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-400 ${
+                        active
+                          ? FILTER_ACTIVE_STYLE[sev]
+                          : 'bg-[#0B0F0D] border-[#233029] text-[#9FB0A6] hover:text-[#EEF4F0] hover:border-[#35483D]'
+                      }`}
+                    >
+                      {sev}{' '}
+                      <span className="font-mono text-[11px] opacity-85">
+                        ({filterCounts[sev]})
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -309,16 +422,18 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
                     Newly Introduced Findings
                   </h3>
                   <span className="font-mono text-xs text-amber-300 tabular-nums">
-                    {diff.added.length}
+                    {filteredAdded.length}
                   </span>
                 </div>
-                {diff.added.length === 0 ? (
+                {filteredAdded.length === 0 ? (
                   <p className="text-xs text-[#9FB0A6] py-4 leading-relaxed">
-                    No newly introduced findings between these two runs.
+                    {severityFilter === 'All'
+                      ? 'No newly introduced findings between these two runs.'
+                      : `No newly introduced ${severityFilter} findings between these two runs.`}
                   </p>
                 ) : (
                   <ul className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                    {diff.added.map((finding) => {
+                    {filteredAdded.map((finding) => {
                       const isVuln = finding.agent === 'Vulnerability Intelligence';
                       return (
                         <li
@@ -353,16 +468,18 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
                     Resolved Vulnerabilities &amp; Findings
                   </h3>
                   <span className="font-mono text-xs text-emerald-400 tabular-nums">
-                    {diff.fixed.length}
+                    {filteredFixed.length}
                   </span>
                 </div>
-                {diff.fixed.length === 0 ? (
+                {filteredFixed.length === 0 ? (
                   <p className="text-xs text-[#9FB0A6] py-4 leading-relaxed">
-                    No findings from the baseline run were resolved in the comparison run.
+                    {severityFilter === 'All'
+                      ? 'No findings from the baseline run were resolved in the comparison run.'
+                      : `No ${severityFilter} findings from the baseline run were resolved in the comparison run.`}
                   </p>
                 ) : (
                   <ul className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                    {diff.fixed.map((finding) => {
+                    {filteredFixed.map((finding) => {
                       const isVuln = finding.agent === 'Vulnerability Intelligence';
                       return (
                         <li
@@ -399,10 +516,10 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
                 <span className="text-xs font-medium text-[#C4D3CA]">
                   Unchanged Findings{' '}
                   <span className="font-mono text-[#9FB0A6] tabular-nums">
-                    ({diff.unchanged.length})
+                    ({filteredUnchanged.length})
                   </span>
                 </span>
-                {diff.unchanged.length > 0 && (
+                {filteredUnchanged.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowUnchanged((v) => !v)}
@@ -412,9 +529,9 @@ export function RunComparisonPanel({ runs, findings }: RunComparisonPanelProps) 
                   </button>
                 )}
               </div>
-              {showUnchanged && diff.unchanged.length > 0 && (
+              {showUnchanged && filteredUnchanged.length > 0 && (
                 <div className="divide-y divide-[#233029] bg-[#0B0F0D] border border-[#233029] rounded-lg px-4 max-h-64 overflow-y-auto">
-                  {diff.unchanged.map((finding) => (
+                  {filteredUnchanged.map((finding) => (
                     <div key={finding.id} className="py-2.5 text-xs space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`font-mono text-[11px] ${SEVERITY_TEXT[finding.severity]}`}>
