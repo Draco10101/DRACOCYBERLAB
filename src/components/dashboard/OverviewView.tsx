@@ -13,6 +13,7 @@ import { ProjectTimelineWidget } from './ProjectTimelineWidget';
 export type DashboardSection =
   | 'overview'
   | 'defence'
+  | 'rocks'
   | 'projects'
   | 'skills'
   | 'notes'

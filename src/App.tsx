@@ -14,6 +14,7 @@ import {
   LayoutDashboard,
   LockKeyhole,
   Menu,
+  Monitor,
   Network,
   Shield,
   Sliders,
@@ -35,6 +36,9 @@ const ContactModal = lazy(() =>
 );
 const PortfolioPortalView = lazy(() =>
   import('./components/PortfolioPortalView').then((m) => ({ default: m.PortfolioPortalView }))
+);
+const RocksComputersView = lazy(() =>
+  import('./components/rocks/RocksComputersView').then((m) => ({ default: m.RocksComputersView }))
 );
 const BackupRestoreModal = lazy(() =>
   import('./components/dashboard/BackupRestoreModal').then((m) => ({ default: m.BackupRestoreModal }))
@@ -146,6 +150,7 @@ const SECTION_META: Record<
 > = {
   overview: { group: 'Workspace', label: 'Overview' },
   defence: { group: 'Workspace', label: 'Cyber Defence' },
+  rocks: { group: 'Workspace', label: 'Rocks Computers' },
   projects: { group: 'Workspace', label: 'Software Projects' },
   skills: { group: 'Workspace', label: 'Technical Skills' },
   notes: { group: 'Workspace', label: 'Local Notes' },
@@ -327,6 +332,7 @@ export default function App() {
     icon: typeof LayoutDashboard;
   }> = [
     { id: 'defence', label: 'Cyber Defence', icon: Shield },
+    { id: 'rocks', label: 'Rocks Computers', icon: Monitor },
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     {
       id: 'projects',
@@ -657,6 +663,8 @@ export default function App() {
                 </div>
               }
             >
+              {activeSection === 'rocks' && <RocksComputersView />}
+
               {activeSection === 'overview' && (
             <OverviewView
               activeMode={activeMode}
