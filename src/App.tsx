@@ -10,6 +10,7 @@ import {
   FileText,
   FolderGit2,
   Gamepad2,
+  HardDrive,
   History,
   LayoutDashboard,
   LockKeyhole,
@@ -39,6 +40,9 @@ const PortfolioPortalView = lazy(() =>
 );
 const RocksComputersView = lazy(() =>
   import('./components/rocks/RocksComputersView').then((m) => ({ default: m.RocksComputersView }))
+);
+const GoogleDriveView = lazy(() =>
+  import('./components/drive/GoogleDriveView').then((m) => ({ default: m.GoogleDriveView }))
 );
 const BackupRestoreModal = lazy(() =>
   import('./components/dashboard/BackupRestoreModal').then((m) => ({ default: m.BackupRestoreModal }))
@@ -151,6 +155,7 @@ const SECTION_META: Record<
   overview: { group: 'Workspace', label: 'Overview' },
   defence: { group: 'Workspace', label: 'Cyber Defence' },
   rocks: { group: 'Workspace', label: 'Rocks Computers' },
+  drive: { group: 'Workspace', label: 'Google Drive' },
   projects: { group: 'Workspace', label: 'Software Projects' },
   skills: { group: 'Workspace', label: 'Technical Skills' },
   notes: { group: 'Workspace', label: 'Local Notes' },
@@ -333,6 +338,7 @@ export default function App() {
   }> = [
     { id: 'defence', label: 'Cyber Defence', icon: Shield },
     { id: 'rocks', label: 'Rocks Computers', icon: Monitor },
+    { id: 'drive', label: 'Google Drive', icon: HardDrive },
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     {
       id: 'projects',
@@ -664,6 +670,8 @@ export default function App() {
               }
             >
               {activeSection === 'rocks' && <RocksComputersView />}
+
+              {activeSection === 'drive' && <GoogleDriveView />}
 
               {activeSection === 'overview' && (
             <OverviewView

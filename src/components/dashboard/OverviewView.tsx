@@ -14,6 +14,7 @@ export type DashboardSection =
   | 'overview'
   | 'defence'
   | 'rocks'
+  | 'drive'
   | 'projects'
   | 'skills'
   | 'notes'
