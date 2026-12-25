@@ -6,14 +6,63 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { ROCKS_STORAGE_KEYS } from '../../data/rocksDefaults';
 import { LocalNote, SoftwareProject, TechnicalSkill } from '../../types/dashboard';
-import { downloadTextFile, todayIsoDate } from '../../utils/browserHelpers';
+import {
+  downloadTextFile,
+  readLocalJson,
+  todayIsoDate,
+  writeLocalJson,
+} from '../../utils/browserHelpers';
 import {
   applyDefenceBackupSnapshot,
   DefenceBackupSnapshot,
   readDefenceBackupSnapshot,
 } from '../../utils/localBridge';
 import { generateStandaloneVanillaHtml } from '../../utils/standaloneHtmlExport';
+
+interface RocksComputersBackupSnapshot {
+  tasks?: unknown;
+  triage?: unknown;
+  diagnostics?: unknown;
+  quotes?: unknown;
+  pageCopy?: unknown;
+}
+
+function readRocksBackupSnapshot(): RocksComputersBackupSnapshot {
+  return {
+    tasks: readLocalJson(ROCKS_STORAGE_KEYS.tasks, null),
+    triage: readLocalJson(ROCKS_STORAGE_KEYS.triage, null),
+    diagnostics: readLocalJson(ROCKS_STORAGE_KEYS.diagnostics, null),
+    quotes: readLocalJson(ROCKS_STORAGE_KEYS.quotes, null),
+    pageCopy: readLocalJson(ROCKS_STORAGE_KEYS.pageCopy, null),
+  };
+}
+
+function applyRocksBackupSnapshot(snap: RocksComputersBackupSnapshot): boolean {
+  let applied = false;
+  if (Array.isArray(snap.tasks)) {
+    writeLocalJson(ROCKS_STORAGE_KEYS.tasks, snap.tasks);
+    applied = true;
+  }
+  if (snap.triage !== undefined && snap.triage !== null && typeof snap.triage === 'object') {
+    writeLocalJson(ROCKS_STORAGE_KEYS.triage, snap.triage);
+    applied = true;
+  }
+  if (Array.isArray(snap.diagnostics)) {
+    writeLocalJson(ROCKS_STORAGE_KEYS.diagnostics, snap.diagnostics);
+    applied = true;
+  }
+  if (Array.isArray(snap.quotes)) {
+    writeLocalJson(ROCKS_STORAGE_KEYS.quotes, snap.quotes);
+    applied = true;
+  }
+  if (snap.pageCopy && typeof snap.pageCopy === 'object' && !Array.isArray(snap.pageCopy)) {
+    writeLocalJson(ROCKS_STORAGE_KEYS.pageCopy, snap.pageCopy);
+    applied = true;
+  }
+  return applied;
+}
 
 interface BackupRestoreModalProps {
   isOpen: boolean;
@@ -27,6 +76,7 @@ interface BackupRestoreModalProps {
     notes: LocalNote[];
   }) => void;
   onDefenceRestored?: () => void;
+  onRocksRestored?: () => void;
   onResetDefaults: () => void;
 }
 
@@ -38,6 +88,7 @@ export function BackupRestoreModal({
   notes,
   onImportSnapshot,
   onDefenceRestored,
+  onRocksRestored,
   onResetDefaults,
 }: BackupRestoreModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -48,6 +99,7 @@ export function BackupRestoreModal({
     skills: TechnicalSkill[];
     notes: LocalNote[];
     defence?: DefenceBackupSnapshot;
+    rocksComputers?: RocksComputersBackupSnapshot;
   } | null>(null);
 
   useEffect(() => {
@@ -62,6 +114,8 @@ export function BackupRestoreModal({
   if (!isOpen) return null;
 
   const defenceSnapshot = readDefenceBackupSnapshot();
+  const rocksSnapshot = readRocksBackupSnapshot();
+  const rocksTaskCount = Array.isArray(rocksSnapshot.tasks) ? rocksSnapshot.tasks.length : 0;
 
   const downloadJsonBackup = () => {
     downloadTextFile(
@@ -73,13 +127,16 @@ export function BackupRestoreModal({
           skills,
           notes,
           defence: defenceSnapshot,
+          rocksComputers: rocksSnapshot,
         },
         null,
         2
       ),
       'application/json;charset=utf-8'
     );
-    setNotice('Exported complete JSON backup including Cyber Defence runs, scopes, and audit logs.');
+    setNotice(
+      'Exported complete JSON backup including Cyber Defence runs, scopes, audit logs, and Rocks Computers workspace data.'
+    );
   };
 
   const downloadStandaloneHtml = () => {
@@ -109,22 +166,38 @@ export function BackupRestoreModal({
           return;
         }
         const prevDefence = readDefenceBackupSnapshot();
-        setPreviousSnapshot({ projects, skills, notes, defence: prevDefence });
+        const prevRocks = readRocksBackupSnapshot();
+        setPreviousSnapshot({
+          projects,
+          skills,
+          notes,
+          defence: prevDefence,
+          rocksComputers: prevRocks,
+        });
         onImportSnapshot({
           projects: parsed.projects,
           skills: parsed.skills,
           notes: parsed.notes,
         });
-        let defenceMsg = '';
+        let extraMsg = '';
         if (parsed.defence && typeof parsed.defence === 'object') {
           if (applyDefenceBackupSnapshot(parsed.defence as DefenceBackupSnapshot)) {
             onDefenceRestored?.();
             const runCount = Array.isArray(parsed.defence.runs) ? parsed.defence.runs.length : 0;
-            defenceMsg = `, plus Cyber Defence data (${runCount} runs)`;
+            extraMsg += `, plus Cyber Defence data (${runCount} runs)`;
+          }
+        }
+        if (parsed.rocksComputers && typeof parsed.rocksComputers === 'object') {
+          if (applyRocksBackupSnapshot(parsed.rocksComputers as RocksComputersBackupSnapshot)) {
+            onRocksRestored?.();
+            const rcCount = Array.isArray(parsed.rocksComputers.tasks)
+              ? parsed.rocksComputers.tasks.length
+              : 0;
+            extraMsg += `, and Rocks Computers (${rcCount} tasks)`;
           }
         }
         setNotice(
-          `Imported ${parsed.projects.length} projects, ${parsed.skills.length} skills, and ${parsed.notes.length} notes${defenceMsg}.`
+          `Imported ${parsed.projects.length} projects, ${parsed.skills.length} skills, and ${parsed.notes.length} notes${extraMsg}.`
         );
       } catch {
         setNotice('Could not parse JSON file. Please verify the backup file.');
@@ -144,6 +217,10 @@ export function BackupRestoreModal({
     if (previousSnapshot.defence) {
       applyDefenceBackupSnapshot(previousSnapshot.defence);
       onDefenceRestored?.();
+    }
+    if (previousSnapshot.rocksComputers) {
+      applyRocksBackupSnapshot(previousSnapshot.rocksComputers);
+      onRocksRestored?.();
     }
     setPreviousSnapshot(null);
     setNotice('Reverted back to your previous workspace state.');
@@ -250,7 +327,7 @@ export function BackupRestoreModal({
 
         <div className="border-t border-[#233029] pt-4 flex items-center justify-between text-xs text-[#9FB0A6]">
           <span className="tabular-nums">
-            {defenceSnapshot.runs?.length ?? 0} runs · {projects.length} projects · {skills.length} skills · {notes.length} notes
+            {defenceSnapshot.runs?.length ?? 0} runs · {rocksTaskCount} rc tasks · {projects.length} projects · {skills.length} skills · {notes.length} notes
           </span>
 
           {!confirmReset ? (
@@ -266,7 +343,13 @@ export function BackupRestoreModal({
               <button
                 type="button"
                 onClick={() => {
-                  setPreviousSnapshot({ projects, skills, notes });
+                  setPreviousSnapshot({
+                    projects,
+                    skills,
+                    notes,
+                    defence: defenceSnapshot,
+                    rocksComputers: rocksSnapshot,
+                  });
                   onResetDefaults();
                   setConfirmReset(false);
                   setNotice('Restored starter sample data. You can still Undo above.');

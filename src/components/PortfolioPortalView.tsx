@@ -14,9 +14,10 @@ import {
   SUBPROJECT_INDEX,
 } from '../data/labArchivesData';
 import { ExperienceSection } from './ExperienceSection';
+import { OriginStorySection } from './OriginStorySection';
 import { ProjectsSection } from './ProjectsSection';
 
-type PortalTab = 'draco-portfolio' | 'repos-index' | 'rocks-it';
+type PortalTab = 'draco-portfolio' | 'origin' | 'repos-index' | 'rocks-it';
 
 interface PortfolioPortalViewProps {
   onOpenContact: () => void;
@@ -67,13 +68,25 @@ export function PortfolioPortalView({ onOpenContact }: PortfolioPortalViewProps)
           <button
             type="button"
             onClick={() => setPortalTab('draco-portfolio')}
-            className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               portalTab === 'draco-portfolio'
                 ? 'bg-emerald-600 text-white'
                 : 'text-[#9FB0A6] hover:text-[#EEF4F0]'
             }`}
           >
             Draco10101 Portfolio
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPortalTab('origin')}
+            className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              portalTab === 'origin'
+                ? 'bg-emerald-600 text-white'
+                : 'text-[#9FB0A6] hover:text-[#EEF4F0]'
+            }`}
+          >
+            Origin Story
           </button>
 
           <button
@@ -108,6 +121,8 @@ export function PortfolioPortalView({ onOpenContact }: PortfolioPortalViewProps)
           <ExperienceSection onOpenContact={onOpenContact} />
         </div>
       )}
+
+      {portalTab === 'origin' && <OriginStorySection />}
 
       {portalTab === 'repos-index' && (
         <div className="space-y-8">

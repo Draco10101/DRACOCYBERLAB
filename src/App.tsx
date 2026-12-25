@@ -182,6 +182,7 @@ export default function App() {
   const [contactOpen, setContactOpen] = useState(false);
   const [gameOpen, setGameOpen] = useState(false);
   const [defenceKey, setDefenceKey] = useState(0);
+  const [rocksKey, setRocksKey] = useState(0);
   const [toolsExpanded, setToolsExpanded] = useState(() =>
     readLocalJson(STORAGE_KEYS.toolsOpen, false)
   );
@@ -669,7 +670,7 @@ export default function App() {
                 </div>
               }
             >
-              {activeSection === 'rocks' && <RocksComputersView />}
+              {activeSection === 'rocks' && <RocksComputersView key={rocksKey} />}
 
               {activeSection === 'drive' && <GoogleDriveView />}
 
@@ -874,6 +875,7 @@ export default function App() {
               setNotes(snap.notes);
             }}
             onDefenceRestored={() => setDefenceKey((k) => k + 1)}
+            onRocksRestored={() => setRocksKey((k) => k + 1)}
             onResetDefaults={() => {
               setProjects(DEFAULT_PROJECTS);
               setSkills(DEFAULT_SKILLS);
