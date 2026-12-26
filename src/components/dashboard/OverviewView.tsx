@@ -26,7 +26,8 @@ export type DashboardSection =
   | 'evidence'
   | 'sandbox'
   | 'guides'
-  | 'portfolio';
+  | 'portfolio'
+  | 'intro';
 
 interface OverviewViewProps {
   activeMode: WorkingMode;

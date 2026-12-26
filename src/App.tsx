@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
+  AudioWaveform,
   BookOpen,
   Briefcase,
   CheckSquare,
@@ -43,6 +44,9 @@ const RocksComputersView = lazy(() =>
 );
 const GoogleDriveView = lazy(() =>
   import('./components/drive/GoogleDriveView').then((m) => ({ default: m.GoogleDriveView }))
+);
+const IntroStudioView = lazy(() =>
+  import('./components/audio/IntroStudioView').then((m) => ({ default: m.IntroStudioView }))
 );
 const BackupRestoreModal = lazy(() =>
   import('./components/dashboard/BackupRestoreModal').then((m) => ({ default: m.BackupRestoreModal }))
@@ -168,6 +172,7 @@ const SECTION_META: Record<
   sandbox: { group: 'Field Tools', label: 'Codex Sandbox' },
   guides: { group: 'Field Tools', label: 'Guides & Macros' },
   portfolio: { group: 'Portfolio', label: 'Public Showcase' },
+  intro: { group: 'Showcase', label: 'Lab Intro Music' },
 };
 
 export default function App() {
@@ -500,6 +505,18 @@ export default function App() {
           >
             <Briefcase className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">Portfolio & Guides</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateTo('intro')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              activeSection === 'intro'
+                ? 'bg-emerald-600 text-white'
+                : 'text-[#C4D3CA] hover:bg-[#18201B] hover:text-[#EEF4F0]'
+            }`}
+          >
+            <AudioWaveform className="w-4 h-4 shrink-0 text-emerald-400" aria-hidden="true" />
+            <span className="truncate">Lab Intro Music</span>
           </button>
           <button
             type="button"
@@ -851,6 +868,8 @@ export default function App() {
               {activeSection === 'portfolio' && (
                 <PortfolioPortalView onOpenContact={() => setContactOpen(true)} />
               )}
+
+              {activeSection === 'intro' && <IntroStudioView />}
             </Suspense>
           )}
         </main>
