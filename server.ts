@@ -13,6 +13,7 @@ import {
   generateTaskTriage,
   isGeminiConfigured,
 } from './server/rocksGemini.ts';
+import { runLabAssistantChat } from './server/labAssistant.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -156,6 +157,20 @@ async function startServer(): Promise<void> {
   app.post('/api/rocks/diagnostics', handleRocksPost(generateDiagnosticsSummary));
   app.post('/api/rocks/quote', handleRocksPost(generateClientQuote));
   app.post('/api/rocks/page-copy', handleRocksPost(generatePageCopy));
+
+  // DRACO10101 Cyber Lab defensive study assistant routes
+  app.get('/api/lab/status', (_req, res) => {
+    const configured = isGeminiConfigured();
+    res.json({
+      ok: true,
+      configured,
+      model: 'gemini-3.5-flash-lite',
+      message: configured
+        ? 'Assistant ready.'
+        : 'Gemini API key not configured in Settings > Secrets.',
+    });
+  });
+  app.post('/api/lab/assistant', handleRocksPost(runLabAssistantChat));
 
   // Ensure unknown /api/* requests return JSON 404 instead of SPA HTML
   app.use('/api', (_req, res) => {
